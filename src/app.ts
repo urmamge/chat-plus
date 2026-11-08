@@ -195,12 +195,23 @@ function append(v: SplitView, m: ChatMessage) {
   else if (after) after.after(node);
   else v.list.prepend(node);
   while (v.list.childElementCount > MAX_DOM) v.list.firstElementChild!.remove();
-  if (v.atBottom) v.list.scrollTop = v.list.scrollHeight;
+  if (v.atBottom) toBottom(v);
   else if (!m.history) {
     v.pending++;
-    v.pill.textContent = `${v.pending} new message${v.pending === 1 ? "" : "s"} ↓`;
-    v.pill.hidden = false;
+    updatePill(v);
   }
+}
+
+function toBottom(v: SplitView) {
+  v.list.scrollTop = v.list.scrollHeight;
+}
+
+// Scrolled up = paused: new messages stop pulling the view down until you're back at the bottom.
+function updatePill(v: SplitView) {
+  v.pill.hidden = v.atBottom;
+  v.pill.textContent = v.pending
+    ? `Chat paused · ${v.pending} new message${v.pending === 1 ? "" : "s"} ↓`
+    : "Chat paused · back to latest ↓";
 }
 
 function rebuild(v: SplitView) {
@@ -213,10 +224,10 @@ function rebuild(v: SplitView) {
     frag.append(renderMessage(m, o));
   }
   v.list.append(frag);
-  v.list.scrollTop = v.list.scrollHeight;
   v.atBottom = true;
   v.pending = 0;
   v.pill.hidden = true;
+  toBottom(v); // no-op until the split is in the page; renderAll and the ResizeObserver redo it
 }
 
 const signedIn = (p: Platform) => (p === "twitch" ? !!accounts.twitch : p === "youtube" ? !!accounts.youtube : false);
@@ -436,14 +447,19 @@ function makeView(sp: Split): SplitView {
 
   list.addEventListener("scroll", () => {
     v.atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
-    if (v.atBottom) {
-      v.pending = 0;
-      pill.hidden = true;
-    }
+    if (v.atBottom) v.pending = 0;
+    updatePill(v);
   });
   pill.onclick = () => {
-    list.scrollTop = list.scrollHeight;
+    v.atBottom = true;
+    v.pending = 0;
+    updatePill(v);
+    toBottom(v);
   };
+  // Stay pinned to the bottom while the list gets its first size, the window resizes,
+  // or emotes/badges finish loading and push the content taller.
+  new ResizeObserver(() => v.atBottom && toBottom(v)).observe(list);
+  list.addEventListener("load", () => v.atBottom && toBottom(v), true);
   list.addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
     const msgEl = t.closest(".msg") as HTMLElement | null;
@@ -1088,6 +1104,7 @@ function renderAll() {
       views.push(v);
       splitsEl.append(v.root);
     }
+    for (const v of views) toBottom(v);
     focused = views[0] ?? null;
   }
   renderStatusBar();
