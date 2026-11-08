@@ -1,3 +1,4 @@
+mod dock;
 mod emotes;
 mod model;
 mod overlay;
@@ -28,6 +29,9 @@ pub struct AppState {
     pub twitch: twitch::Twitch,
     pub youtube: youtube::YouTube,
     pub joined: Mutex<HashSet<String>>,
+    /// Channels each window wants open (window label → channel keys); `joined` is their union.
+    wants: Mutex<HashMap<String, HashSet<String>>>,
+    pub dock: dock::Dock,
     yt_tasks: Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>,
     pub overlay_clients: AtomicUsize,
     pub overlay_port: Mutex<Option<u16>>,
@@ -71,10 +75,24 @@ fn save_settings(st: St, settings: Value) -> Result<(), String> {
     Ok(())
 }
 
-/// Makes the set of open channels match `keys` (e.g. "twitch:urmamge", "youtube:@urmamge").
+/// Sets the channels this window shows (e.g. "twitch:urmamge", "youtube:@urmamge"). Chat+ stays
+/// in every channel some window (main or docked) still wants.
 #[tauri::command]
-fn sync_channels(st: St, keys: Vec<String>) {
+fn sync_channels(st: St, window: tauri::WebviewWindow, keys: Vec<String>) {
     let want: HashSet<String> = keys.into_iter().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect();
+    st.wants.lock().insert(window.label().to_string(), want);
+    reconcile(&st);
+}
+
+/// A window is gone: stop wanting its channels.
+pub fn forget_window(st: &AppState, label: &str) {
+    if st.wants.lock().remove(label).is_some() {
+        reconcile(st);
+    }
+}
+
+fn reconcile(st: &AppState) {
+    let want: HashSet<String> = st.wants.lock().values().flatten().cloned().collect();
     let mut joined = st.joined.lock();
     for k in joined.difference(&want).cloned().collect::<Vec<_>>() {
         if let Some(c) = k.strip_prefix("twitch:") {
@@ -92,13 +110,20 @@ fn sync_channels(st: St, keys: Vec<String>) {
         if let Some(c) = k.strip_prefix("twitch:") {
             let _ = st.twitch.irc.send(twitch::IrcCmd::Join(c.to_lowercase()));
         } else if let Some(t) = k.strip_prefix("youtube:") {
-            let h = tauri::async_runtime::spawn(youtube::watch(st.inner().clone(), k.clone(), t.to_string()));
+            let me = st.app.state::<Arc<AppState>>().inner().clone();
+            let h = tauri::async_runtime::spawn(youtube::watch(me, k.clone(), t.to_string()));
             st.yt_tasks.lock().insert(k.clone(), h);
         } else {
             continue;
         }
         joined.insert(k);
     }
+}
+
+/// The close button of a docked chat (in the media player).
+#[tauri::command]
+fn dock_close(st: St, window: tauri::WebviewWindow) {
+    dock::close_from_chat(st.inner(), window.label());
 }
 
 #[tauri::command]
@@ -283,11 +308,34 @@ fn log_line(st: &AppState, files: &mut HashMap<String, (String, std::fs::File)>,
     }
 }
 
+/// Shows the main window, creating it the first time (Chat+ started for docked chats has none).
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    if let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main") {
+        if let Err(e) = tauri::WebviewWindowBuilder::from_config(app, cfg).and_then(|b| b.build()) {
+            eprintln!("couldn't open the main window: {e}");
+        }
+    }
+}
+
 pub fn run() {
+    let dock_only = std::env::args().any(|a| a == "--dock");
     tauri::Builder::default()
+        // A second start hands over to the running Chat+: `--dock` (from the media player) needs
+        // nothing more, a normal start brings up the main window.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
+            if !argv.iter().any(|a| a == "--dock") {
+                show_main(app);
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
-        .setup(|app| {
+        .setup(move |app| {
             let config_dir = app.path().app_config_dir()?;
             let logs_dir = app.path().app_data_dir()?.join("logs");
             let settings = std::fs::read(config_dir.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
@@ -302,6 +350,8 @@ pub fn run() {
                 twitch,
                 youtube: youtube::YouTube::new(),
                 joined: Mutex::new(HashSet::new()),
+                wants: Mutex::new(HashMap::new()),
+                dock: dock::Dock::default(),
                 yt_tasks: Mutex::new(HashMap::new()),
                 overlay_clients: AtomicUsize::new(0),
                 overlay_port: Mutex::new(None),
@@ -316,6 +366,19 @@ pub fn run() {
             rt.spawn(twitch::irc_task(st.clone(), irc_rx));
             rt.spawn(twitch::viewer_task(st.clone()));
             rt.spawn(overlay::serve(st.clone()));
+            rt.spawn(dock::serve(st.clone()));
+            if dock_only {
+                // Started by the media player: if it never connects, don't linger.
+                let s3 = st.clone();
+                rt.spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    if !s3.dock.used.load(std::sync::atomic::Ordering::SeqCst) {
+                        dock::maybe_exit(&s3);
+                    }
+                });
+            } else {
+                show_main(app.handle());
+            }
             let s2 = st.clone();
             rt.spawn(async move {
                 s2.emotes.load_global(&s2.http).await;
@@ -342,9 +405,26 @@ pub fn run() {
             chatters,
             twitch_needs_relogin,
             overlay_info,
-            open_logs
+            open_logs,
+            dock_close
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Chat+");
+        .on_window_event(|w, ev| {
+            if let tauri::WindowEvent::Destroyed = ev {
+                if let Some(st) = w.app_handle().try_state::<Arc<AppState>>() {
+                    forget_window(&st, w.label());
+                }
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while running Chat+")
+        .run(|app, ev| {
+            // Closing the last window normally quits, but not while the media player still
+            // has docked chats coming and going.
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = ev {
+                if app.try_state::<Arc<AppState>>().is_some_and(|st| st.dock.connected()) {
+                    api.prevent_exit();
+                }
+            }
+        });
 }
 

@@ -51,13 +51,27 @@ let focused: SplitView | null = null;
 let overlayClients = 0;
 let pinned: ChatMessage | null = null;
 const app = document.getElementById("app")!;
+/** Docked in the media player: one chat for one stream, no title bar, tabs or status bar. */
+let dock: ChannelRef | null = null;
+let realTabs: Tab[] = [];
+let realActive = "";
+
+/** In a docked chat, `S.tabs` holds just the docked channel; the user's real tabs are kept aside. */
+function applyDock() {
+  if (!dock) return;
+  realTabs = S.tabs;
+  realActive = S.activeTab;
+  S.tabs = [{ id: "dock", name: channelLabel(dock), splits: [{ id: "dock", channels: [dock] }] }];
+  S.activeTab = "dock";
+}
 
 // ---------------------------------------------------------------- settings
 
 let saveTimer = 0;
 function save() {
   clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(() => invoke("save_settings", { settings: S }).catch(console.error), 250);
+  const settings = dock ? { ...S, tabs: realTabs, activeTab: realActive } : S;
+  saveTimer = window.setTimeout(() => invoke("save_settings", { settings }).catch(console.error), 250);
 }
 
 const activeTab = (): Tab | undefined => S.tabs.find((t) => t.id === S.activeTab) ?? S.tabs[0];
@@ -274,7 +288,8 @@ function renderHeader(v: SplitView) {
   h.replaceChildren();
   const title = el("button", "split-title", splitTitle(v.split) || "empty");
   title.title = "Edit the channels in this chat";
-  title.onclick = () => channelDialog({ mode: "edit", split: v.split });
+  if (!dock) title.onclick = () => channelDialog({ mode: "edit", split: v.split });
+  else title.title = "";
   h.append(title);
   for (const c of v.split.channels) {
     const st = statuses.get(channelKey(c));
@@ -303,6 +318,10 @@ function renderHeader(v: SplitView) {
     h.append(b);
   }
   h.append(iconBtn("users", "Chatter list", () => openChatters(v)));
+  if (dock) {
+    h.append(iconBtn("close", "Close chat", () => invoke("dock_close")));
+    return;
+  }
   h.append(iconBtn("plus", "Open another chat beside this one", () => channelDialog({ mode: "split" })));
   if ((activeTab()?.splits.length ?? 0) > 1) h.append(iconBtn("close", "Close this chat", () => closeSplit(v.split)));
 }
@@ -983,6 +1002,7 @@ function renderTitleBar() {
 
 
 function renderTabs() {
+  if (dock) return;
   tabBar.replaceChildren();
   const active = activeTab();
   for (const t of S.tabs) {
@@ -1046,6 +1066,7 @@ function switchTab(id: string) {
 }
 
 function renderStatusBar() {
+  if (dock) return;
   statusBar.replaceChildren();
   const joined = new Set<string>();
   for (const t of S.tabs) for (const sp of t.splits) for (const c of sp.channels) joined.add(channelKey(c));
@@ -1085,7 +1106,7 @@ function applyOnTop() {
 }
 
 function renderAll() {
-  applyOnTop();
+  if (!dock) applyOnTop();
   document.documentElement.style.setProperty("--fs", `${S.general.fontSize}px`);
   renderTabs();
   splitsEl.replaceChildren();
@@ -1108,7 +1129,7 @@ function renderAll() {
     focused = views[0] ?? null;
   }
   renderStatusBar();
-  fitWindow();
+  if (!dock) fitWindow();
 }
 
 let lastFit = 0;
@@ -1213,6 +1234,7 @@ function onKey(e: KeyboardEvent) {
     return;
   }
   const k = e.key.toLowerCase();
+  if (dock && k !== "f") return;
   if (k === "t") {
     e.preventDefault();
     channelDialog({ mode: "tab" });
@@ -1236,8 +1258,15 @@ function onKey(e: KeyboardEvent) {
   }
 }
 
-export async function startApp() {
+/** `dockKey` ("twitch:name", "youtube:@handle", "youtube:v:<video id>") opens a docked chat. */
+export async function startApp(dockKey?: string) {
+  if (dockKey) {
+    const i = dockKey.indexOf(":");
+    dock = { platform: dockKey.slice(0, i) as Platform, name: dockKey.slice(i + 1) };
+    document.body.classList.add("docked");
+  }
   S = withDefaults(await invoke("get_settings"));
+  applyDock();
   accounts = await invoke("get_accounts");
   const info = await invoke<{ clients: number; pinned: ChatMessage | null }>("overlay_info");
   overlayClients = info.clients;
@@ -1248,22 +1277,32 @@ export async function startApp() {
   tabBar = el("nav", "tabs");
   splitsEl = el("main", "splits");
   statusBar = el("footer", "status");
-  app.append(titleBar, tabBar, splitsEl, statusBar);
-  const win = getCurrentWindow();
-  maximized = await win.isMaximized();
-  await win.onResized(async () => {
-    const m = await win.isMaximized();
-    if (m !== maximized) {
-      maximized = m;
-      renderTitleBar();
-    }
-  });
+  if (dock) app.append(splitsEl);
+  else {
+    app.append(titleBar, tabBar, splitsEl, statusBar);
+    const win = getCurrentWindow();
+    maximized = await win.isMaximized();
+    await win.onResized(async () => {
+      const m = await win.isMaximized();
+      if (m !== maximized) {
+        maximized = m;
+        renderTitleBar();
+      }
+    });
+  }
   renderAll();
   syncChannels();
 
   await listen<ChatEvent>("chat", (e) => onEvent(e.payload));
   await listen<Settings>("settings-changed", (e) => {
     const next = withDefaults(e.payload);
+    if (dock) {
+      // Keep showing the docked channel; remember the user's real tabs from the new settings.
+      const prev = S;
+      S = next;
+      applyDock();
+      S = prev;
+    }
     const pick = (s: Settings) => JSON.stringify([s.tabs, s.activeTab, s.general, s.highlights]);
     const changed = pick(next) !== pick(S);
     S = next;
