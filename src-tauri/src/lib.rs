@@ -108,9 +108,24 @@ async fn get_accounts(st: St<'_>) -> Result<Value, String> {
     Ok(json!({ "twitch": t, "youtube": y }))
 }
 
+/// Client IDs built into this copy of Chat+ (from client-ids.txt at build time).
+pub const TWITCH_CLIENT_ID: &str = env!("CHATPLUS_TWITCH_CLIENT_ID");
+pub const GOOGLE_CLIENT_ID: &str = env!("CHATPLUS_GOOGLE_CLIENT_ID");
+pub const GOOGLE_CLIENT_SECRET: &str = env!("CHATPLUS_GOOGLE_CLIENT_SECRET");
+
 #[tauri::command]
-async fn twitch_login(st: St<'_>, client_id: String) -> Result<Value, String> {
-    let out = twitch::login_start(st.inner().clone(), client_id.trim().to_string()).await.map_err(err)?;
+fn builtin_clients() -> Value {
+    json!({ "twitch": !TWITCH_CLIENT_ID.is_empty(), "youtube": !GOOGLE_CLIENT_ID.is_empty() && !GOOGLE_CLIENT_SECRET.is_empty() })
+}
+
+#[tauri::command]
+async fn twitch_login(st: St<'_>, client_id: Option<String>) -> Result<Value, String> {
+    let own = client_id.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
+    let client_id = own.unwrap_or_else(|| TWITCH_CLIENT_ID.to_string());
+    if client_id.is_empty() {
+        return Err("Paste your Twitch Client ID above first.".into());
+    }
+    let out = twitch::login_start(st.inner().clone(), client_id).await.map_err(err)?;
     if let Some(uri) = out["uri"].as_str() {
         let _ = st.app.opener().open_url(uri, None::<&str>);
     }
@@ -292,6 +307,7 @@ pub fn run() {
             sync_channels,
             get_accounts,
             twitch_login,
+            builtin_clients,
             youtube_login,
             logout,
             send_message,

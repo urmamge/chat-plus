@@ -272,8 +272,13 @@ pub async fn watch(st: Arc<AppState>, key: String, target: String) {
 
 fn client(st: &AppState) -> Result<(String, String)> {
     let s = st.settings.read();
-    let id = s["accounts"]["youtubeClientId"].as_str().unwrap_or_default().trim().to_string();
-    let secret = s["accounts"]["youtubeClientSecret"].as_str().unwrap_or_default().trim().to_string();
+    let mut id = s["accounts"]["youtubeClientId"].as_str().unwrap_or_default().trim().to_string();
+    let mut secret = s["accounts"]["youtubeClientSecret"].as_str().unwrap_or_default().trim().to_string();
+    // The user's own client (if they pasted one) wins over the built-in one.
+    if id.is_empty() || secret.is_empty() {
+        id = crate::GOOGLE_CLIENT_ID.to_string();
+        secret = crate::GOOGLE_CLIENT_SECRET.to_string();
+    }
     if id.is_empty() || secret.is_empty() {
         bail!("Add your Google OAuth client ID and secret in Settings → Accounts first");
     }

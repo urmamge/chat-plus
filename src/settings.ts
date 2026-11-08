@@ -10,6 +10,8 @@ import { defaultOverlay, OverlayProfile, Platform, PLATFORMS, Settings, uid, wit
 
 let S: Settings;
 let accounts: { twitch: string | null; youtube: string | null } = { twitch: null, youtube: null };
+/** Whether this build has Chat+'s own Twitch/Google app IDs built in. */
+let builtin = { twitch: false, youtube: false };
 let page = "general";
 let profileId = "";
 let content: HTMLElement;
@@ -209,8 +211,7 @@ function accountsPage() {
       if (name) return invoke("logout", { platform: p });
       try {
         if (p === "twitch") {
-          if (!a.twitchClientId.trim()) throw "Paste your Twitch Client ID above first.";
-          const r = await invoke<{ userCode: string; uri: string }>("twitch_login", { clientId: a.twitchClientId });
+          const r = await invoke<{ userCode: string; uri: string }>("twitch_login", { clientId: a.twitchClientId.trim() || null });
           out.append("Your browser opened ", link(r.uri, r.uri), ". If it asks for a code, enter ");
           out.append(el("strong", "code", r.userCode), ". This page updates when you're done.");
         } else {
@@ -230,27 +231,38 @@ function accountsPage() {
   return [
     el("h1", "", "Accounts"),
     para("Reading chat never needs an account. Sign in only where you want to send messages or moderate. Logins are stored in Windows Credential Manager, not in the settings file."),
-    section(
-      "Twitch",
-      status("twitch"),
-      text("Client ID", () => a.twitchClientId, (v) => (a.twitchClientId = v.trim()), { placeholder: "from dev.twitch.tv" }),
-      para(
-        "One-time setup: go to ", link("dev.twitch.tv/console/apps", "https://dev.twitch.tv/console/apps"),
-        ", click Register Your Application, name it anything (e.g. \"Chat+ urmamge\"), set OAuth Redirect URL to http://localhost, Category to Chat Bot and Client Type to Public. Copy the Client ID here, then Sign in.",
-      ),
-    ),
-    section(
-      "YouTube",
-      status("youtube"),
-      grid(
-        text("OAuth client ID", () => a.youtubeClientId, (v) => (a.youtubeClientId = v.trim())),
-        text("Client secret", () => a.youtubeClientSecret, (v) => (a.youtubeClientSecret = v.trim()), { password: true }),
-      ),
-      para(
-        "One-time setup in ", link("Google Cloud Console", "https://console.cloud.google.com/"),
-        ": create a project, enable \"YouTube Data API v3\", set up the OAuth consent screen (External, add your own Google account as a test user), then Credentials → Create credentials → OAuth client ID → Desktop app. Paste the ID and secret here and Sign in. Each sent message uses 50 of the 10,000 daily API units (about 200 messages a day); reading uses none.",
-      ),
-    ),
+    builtin.twitch
+      ? section("Twitch", status("twitch"), para("Click Sign in, then approve Chat+ on the Twitch page that opens."))
+      : section(
+          "Twitch",
+          status("twitch"),
+          text("Client ID", () => a.twitchClientId, (v) => (a.twitchClientId = v.trim()), { placeholder: "from dev.twitch.tv" }),
+          para(
+            "One-time setup: go to ", link("dev.twitch.tv/console/apps", "https://dev.twitch.tv/console/apps"),
+            ", click Register Your Application, set OAuth Redirect URL to http://localhost, Category to Chat Bot and Client Type to Public. Copy the Client ID here, then Sign in.",
+          ),
+        ),
+    builtin.youtube
+      ? section(
+          "YouTube",
+          status("youtube"),
+          para(
+            "Click Sign in and pick your channel on Google's page. Google will say it hasn't verified Chat+: click Advanced, then Go to Chat+. ",
+            "Sending uses YouTube's daily API allowance (about 200 messages a day); reading chat doesn't use any.",
+          ),
+        )
+      : section(
+          "YouTube",
+          status("youtube"),
+          grid(
+            text("OAuth client ID", () => a.youtubeClientId, (v) => (a.youtubeClientId = v.trim())),
+            text("Client secret", () => a.youtubeClientSecret, (v) => (a.youtubeClientSecret = v.trim()), { password: true }),
+          ),
+          para(
+            "One-time setup in ", link("Google Cloud Console", "https://console.cloud.google.com/"),
+            ": create a project, enable YouTube Data API v3, set up the OAuth consent screen, then create an OAuth client ID of type Desktop app and paste the ID and secret here.",
+          ),
+        ),
   ];
 }
 
@@ -496,6 +508,7 @@ export async function startSettings(initial: string) {
   document.body.classList.add("settings-window");
   S = withDefaults(await invoke("get_settings"));
   accounts = await invoke("get_accounts");
+  builtin = await invoke("builtin_clients");
   const info = await invoke<{ port: number | null; error: string | null }>("overlay_info");
   overlayPort = info.port;
   overlayError = info.error;
