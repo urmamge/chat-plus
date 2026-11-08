@@ -249,6 +249,7 @@ fn log_line(st: &AppState, files: &mut HashMap<String, (String, std::fs::File)>,
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
             let logs_dir = app.path().app_data_dir()?.join("logs");

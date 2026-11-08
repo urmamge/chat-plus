@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
 import { el } from "./render";
 import { defaultOverlay, OverlayProfile, Platform, PLATFORMS, Settings, uid, withDefaults } from "./types";
 
@@ -151,8 +152,26 @@ const PAGES: [string, string][] = [
 
 function generalPage() {
   const g = S.general;
+  // Start with Windows lives in the registry (Run key), not the settings file.
+  const auto = el("label", "check");
+  const autoBox = el("input");
+  autoBox.type = "checkbox";
+  autoBox.disabled = true;
+  autostartIsOn().then((on) => ((autoBox.checked = on), (autoBox.disabled = false))).catch(() => {});
+  const autoErr = el("span", "error-text");
+  autoBox.onchange = async () => {
+    autoErr.textContent = "";
+    try {
+      await (autoBox.checked ? autostartOn() : autostartOff());
+    } catch (e) {
+      autoBox.checked = !autoBox.checked;
+      autoErr.textContent = String(e);
+    }
+  };
+  auto.append(autoBox, "Start Chat+ when Windows starts", autoErr);
   return [
     el("h1", "", "General"),
+    section("Startup", auto),
     section(
       "Chat",
       grid(
@@ -232,7 +251,6 @@ function accountsPage() {
         ": create a project, enable \"YouTube Data API v3\", set up the OAuth consent screen (External, add your own Google account as a test user), then Credentials → Create credentials → OAuth client ID → Desktop app. Paste the ID and secret here and Sign in. Each sent message uses 50 of the 10,000 daily API units (about 200 messages a day); reading uses none.",
       ),
     ),
-    section("Kick", para("Kick support is coming in the next version.")),
   ];
 }
 
@@ -338,7 +356,7 @@ function overlayPage() {
   for (const f of FONTS) dl.append(Object.assign(el("option"), { value: f }));
   fontInput.oninput = () => ((p.font = fontInput.value), save());
 
-  const iconInputs = (["twitch", "youtube", "kick"] as Platform[]).map((pl) => {
+  const iconInputs = (["twitch", "youtube"] as Platform[]).map((pl) => {
     const r = el("div", "icon-pick");
     const prevImg = p.customIcons[pl] ? Object.assign(el("img", "pi"), { src: p.customIcons[pl] }) : Object.assign(el("span", `pi pi-${pl}`, PLATFORMS[pl].letter));
     const f = el("input");
@@ -366,7 +384,7 @@ function overlayPage() {
     section(
       "Source",
       select("Tab to show", S.tabs.map((t) => [t.id, t.name] as [string, string]), get("tabId"), set("tabId")),
-      row(...(["twitch", "youtube", "kick"] as Platform[]).map((pl) => check(PLATFORMS[pl].label, () => p.platforms[pl], (v) => (p.platforms[pl] = v)))),
+      row(...(["twitch", "youtube"] as Platform[]).map((pl) => check(PLATFORMS[pl].label, () => p.platforms[pl], (v) => (p.platforms[pl] = v)))),
     ),
     section(
       "Look",

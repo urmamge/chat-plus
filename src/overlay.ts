@@ -158,7 +158,6 @@ if (preview) {
     ["twitch", "nightowl_mod", "#00FF7F", "it's the new update, check !game", true],
     ["youtube", "@Sam K", "", "keep it up, love the streams"],
     ["twitch", "cowboy_dan", "#FF69B4", "no way he missed that"],
-    ["kick", "kickfan", "#53FC18", "kick chat checking in"],
   ];
   let i = 0;
   const tick = () => {
