@@ -50,6 +50,8 @@ a { color: var(--accent-text); }
 .tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-icons { display: flex; gap: 2px; }
 .tab.add, .tab.gear { padding: 5px 9px; font-size: 14px; }
+.tab.gear { display: flex; align-items: center; }
+.tab.gear.on { color: var(--accent-text); background: var(--accent-soft); }
 .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--red); flex: none; }
 .unread { background: var(--line-2); color: var(--text); font-size: 11px; padding: 0 6px; border-radius: 8px; }
 
@@ -144,8 +146,15 @@ img.pi { object-fit: contain; background: none; }
 .avatar { width: 48px; height: 48px; border-radius: 50%; background: var(--raised) center/cover; flex: none; }
 .card-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .card-name { display: flex; align-items: center; gap: 6px; font-size: 15px; }
-.mod-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
-.mod-grid button { padding: 6px 0; font-size: 12px; }
+.mod-group { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.mod-group button { padding: 6px 0; font-size: 12px; }
+.mod-delete { grid-template-columns: 1fr; }
+.mod-time { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.mod-custom, .mod-bans { grid-column: 1 / -1; display: flex; gap: 5px; }
+.mod-bans button { flex: 1; }
+.mod-custom input { width: 70px; padding: 4px 6px; }
+.mod-custom select { flex: 1; min-width: 0; padding: 4px 6px; }
+.mod-custom button { flex: none; padding: 4px 10px; }
 .card-actions { display: flex; flex-wrap: wrap; gap: 5px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
 .card-actions button { font-size: 12px; }
 .section { padding: 8px 12px 2px; font-size: 12px; }

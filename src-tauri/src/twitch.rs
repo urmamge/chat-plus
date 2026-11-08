@@ -103,7 +103,14 @@ fn parse(mut line: &str) -> Option<Irc<'_>> {
     };
     let mut parts = head.split(' ').filter(|s| !s.is_empty());
     let cmd = parts.next()?;
-    Some(Irc { tags, prefix, cmd, params: parts.collect(), trailing })
+    let mut params: Vec<&str> = parts.collect();
+    // IRC allows a one-word last parameter without the ':' (recent-messages sends "PRIVMSG #chan hello").
+    let trailing = match trailing {
+        Some(t) => Some(t),
+        None if params.len() >= 2 => params.pop(),
+        None => None,
+    };
+    Some(Irc { tags, prefix, cmd, params, trailing })
 }
 
 fn tag<'a>(m: &'a Irc, k: &str) -> Option<&'a str> {
@@ -298,10 +305,18 @@ async fn load_history(st: Arc<AppState>, channel: String) {
     let Ok(r) = st.http.get(&url).send().await else { return };
     let Ok(v) = r.json::<Value>().await else { return };
     let lines: Vec<String> = v["messages"].as_array().into_iter().flatten().filter_map(|l| l.as_str().map(String::from)).collect();
-    // Load the channel's emotes first so history renders with them.
+        // Load the channel's emotes and badges first so history renders with them.
+    if me(&st).await.is_some() && !st.emotes.has_global_badges() {
+        after_login(&st).await;
+    }
     if let Some(room) = lines.iter().find_map(|l| parse(l).and_then(|m| tag(&m, "room-id").map(String::from))) {
         if !st.emotes.has_channel(&room) {
             st.emotes.load_channel(&st.http, &room).await;
+        }
+        if me(&st).await.is_some() && !st.emotes.has_channel_badges(&room) {
+            if let Ok(v) = helix(&st, reqwest::Method::GET, "chat/badges", &[("broadcaster_id", room.clone())], None).await {
+                st.emotes.set_channel_badges(&room, &v);
+            }
         }
     }
     for l in lines {
@@ -578,5 +593,31 @@ pub async fn viewer_task(st: Arc<AppState>) {
             let viewers = live.get(&c).copied().flatten();
             st.emit(ChatEvent::Status { channel: key(&c), state: "connected".into(), live: Some(live.contains_key(&c)), viewers, detail: None });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+
+    #[test]
+    fn one_word_message_without_colon() {
+        let m = parse("@id=1 :a!a@a.tmi.twitch.tv PRIVMSG #urmamge hello").unwrap();
+        assert_eq!(m.params, vec!["#urmamge"]);
+        assert_eq!(m.trailing, Some("hello"));
+    }
+
+    #[test]
+    fn normal_message() {
+        let m = parse(r"@id=1;display-name=A\sB :a!a@a.tmi.twitch.tv PRIVMSG #urmamge :hi there :)").unwrap();
+        assert_eq!(m.trailing, Some("hi there :)"));
+        assert_eq!(m.tags["display-name"], "A B");
+    }
+
+    #[test]
+    fn join_keeps_its_channel() {
+        let m = parse(":a!a@a.tmi.twitch.tv JOIN #urmamge").unwrap();
+        assert_eq!(m.params, vec!["#urmamge"]);
+        assert_eq!(m.trailing, None);
     }
 }

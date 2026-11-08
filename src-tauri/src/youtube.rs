@@ -32,12 +32,14 @@ pub struct YouTube {
     /// channel key -> current live video id
     pub live: RwLock<HashMap<String, String>>,
     chat_ids: RwLock<HashMap<String, String>>,
+    /// "liveChatId/channelId" -> ban id, for bans made from Chat+ (YouTube needs the id to unban)
+    bans: RwLock<HashMap<String, String>>,
     pub auth: tokio::sync::Mutex<Option<YtAuth>>,
 }
 
 impl YouTube {
     pub fn new() -> Self {
-        YouTube { live: RwLock::new(HashMap::new()), chat_ids: RwLock::new(HashMap::new()), auth: tokio::sync::Mutex::new(secrets::load("youtube")) }
+        YouTube { live: RwLock::new(HashMap::new()), chat_ids: RwLock::new(HashMap::new()), bans: RwLock::new(HashMap::new()), auth: tokio::sync::Mutex::new(secrets::load("youtube")) }
     }
 }
 
@@ -425,7 +427,28 @@ pub async fn moderate(st: &AppState, key: &str, action: &str, user_id: &str, tex
             if action == "timeout" {
                 sn["banDurationSeconds"] = json!(seconds.unwrap_or(300));
             }
-            api(st, Method::POST, "liveChat/bans", &[("part", "snippet")], Some(json!({ "snippet": sn }))).await?;
+            let v = api(st, Method::POST, "liveChat/bans", &[("part", "snippet")], Some(json!({ "snippet": sn }))).await?;
+            if let Some(id) = v["id"].as_str() {
+                st.youtube.bans.write().insert(format!("{cid}/{user_id}"), id.to_string());
+            }
+        }
+        "unban" => {
+            let id = st.youtube.bans.write().remove(&format!("{cid}/{user_id}")).ok_or_else(|| {
+                anyhow!("YouTube only lets Chat+ unban people it banned itself during this stream. Unban them from the live chat's ⋮ menu or YouTube Studio instead")
+            })?;
+            api(st, Method::DELETE, "liveChat/bans", &[("id", &id)], None).await?;
+        }
+        "unmod" => {
+            let v = api(st, Method::GET, "liveChat/moderators", &[("liveChatId", &cid), ("part", "snippet"), ("maxResults", "50")], None).await?;
+            let id = v["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|m| m["snippet"]["moderatorDetails"]["channelId"].as_str() == Some(user_id))
+                .and_then(|m| m["id"].as_str())
+                .ok_or_else(|| anyhow!("They aren't a moderator of this live chat"))?
+                .to_string();
+            api(st, Method::DELETE, "liveChat/moderators", &[("id", &id)], None).await?;
         }
         "mod" => {
             let sn = json!({ "liveChatId": cid, "moderatorDetails": { "channelId": user_id } });

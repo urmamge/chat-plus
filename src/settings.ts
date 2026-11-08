@@ -173,7 +173,7 @@ function generalPage() {
   auto.append(autoBox, "Start Chat+ when Windows starts", autoErr);
   return [
     el("h1", "", "General"),
-    section("Startup", auto),
+    section("Window", auto, check("Keep Chat+ on top of other windows (also the pin button in the tab bar)", () => g.alwaysOnTop, (v) => (g.alwaysOnTop = v))),
     section(
       "Chat",
       grid(
@@ -532,6 +532,10 @@ export async function startSettings(initial: string) {
     // Our own saves echo back; only adopt changes made elsewhere (e.g. tabs added in the main window).
     const next = withDefaults(e.payload);
     S.activeTab = next.activeTab;
+    if (S.general.alwaysOnTop !== next.general.alwaysOnTop) {
+      S.general.alwaysOnTop = next.general.alwaysOnTop;
+      if (page === "general") show(page);
+    }
     if (page !== "highlights") S.highlights = next.highlights;
     if (JSON.stringify(next.tabs) !== JSON.stringify(S.tabs)) {
       S.tabs = next.tabs;

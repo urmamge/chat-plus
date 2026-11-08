@@ -182,7 +182,13 @@ function localNote(v: SplitView, text: string, error = true) {
 
 function append(v: SplitView, m: ChatMessage) {
   if (v.filter && !(`${m.author.display} ${m.text}`.toLowerCase().includes(v.filter))) return;
-  v.list.append(renderMessage(m, opts()));
+  const node = renderMessage(m, opts());
+  // History from several channels arrives one channel at a time; slot it in by time.
+  let after = v.list.lastElementChild as HTMLElement | null;
+  if (m.history) while (after && Number(after.dataset.ts) > m.ts) after = after.previousElementSibling as HTMLElement | null;
+  if (after === v.list.lastElementChild) v.list.append(node);
+  else if (after) after.after(node);
+  else v.list.prepend(node);
   while (v.list.childElementCount > MAX_DOM) v.list.firstElementChild!.remove();
   if (v.atBottom) v.list.scrollTop = v.list.scrollHeight;
   else if (!m.history) {
@@ -587,8 +593,26 @@ function pin(m: ChatMessage | null) {
   invoke("pin_message", { msg: m });
 }
 
+const TIMEOUTS: [string, number][] = [
+  ["1m", 60], ["5m", 300], ["10m", 600], ["30m", 1800], ["1h", 3600], ["3h", 10800], ["1d", 86400], ["3d", 259200], ["1w", 604800],
+];
+
+function duration(secs: number): string {
+  const units: [number, string][] = [[604800, "w"], [86400, "d"], [3600, "h"], [60, "m"], [1, "s"]];
+  for (const [n, u] of units) if (secs % n === 0) return `${secs / n}${u}`;
+  return `${secs}s`;
+}
+
+const DONE: Record<string, string> = {
+  delete: "Deleted a message from", ban: "Banned", unban: "Unbanned", mod: "Modded", unmod: "Unmodded", vip: "VIP'd", unvip: "Removed VIP from",
+};
+
 function modAction(v: SplitView, m: ChatMessage, action: string, seconds?: number) {
   invoke("mod_action", { channel: m.channel, action, userId: m.author.id, messageId: m.id, messageText: m.text, seconds: seconds ?? null })
+    .then(() => {
+      const what = action === "timeout" ? `Timed out ${m.author.display} for ${duration(seconds ?? 600)}` : `${DONE[action] ?? action} ${m.author.display}`;
+      localNote(v, `${what} (${PLATFORMS[m.platform].label})`, false);
+    })
     .catch((e) => localNote(v, String(e)));
 }
 
@@ -623,21 +647,59 @@ async function userCard(v: SplitView, m: ChatMessage) {
   }
 
   if (canModerate(m)) {
-    const grid = el("div", "mod-grid");
-    const b = (label: string, fn: () => void, cls = "") => {
-      const x = el("button", cls, label);
-      x.onclick = fn;
-      grid.append(x);
+    // Three groups, no titles: delete / timeouts and bans / mod and VIP.
+    const group = (cls: string) => {
+      const g = el("div", `mod-group ${cls}`);
+      card.append(g);
+      return (label: string, fn: () => void, extra = "") => {
+        const x = el("button", extra, label);
+        x.onclick = fn;
+        g.append(x);
+        return x;
+      };
     };
-    b("Delete", () => modAction(v, m, "delete"));
-    for (const [l, s] of [["1m", 60], ["10m", 600], ["1h", 3600], ["1d", 86400]] as const) b(l, () => modAction(v, m, "timeout", s));
-    b("Ban", () => modAction(v, m, "ban"), "danger");
+    const del = group("mod-delete");
+    del("Delete message", () => modAction(v, m, "delete")).disabled = !!m.deleted;
+
+    const time = group("mod-time");
+    for (const [l, s] of TIMEOUTS) time(l, () => modAction(v, m, "timeout", s));
+    const custom = el("div", "mod-custom");
+    const amount = el("input");
+    amount.type = "number";
+    amount.min = "1";
+    amount.value = "15";
+    amount.setAttribute("aria-label", "Custom timeout length");
+    const unit = el("select");
+    unit.setAttribute("aria-label", "Custom timeout unit");
+    for (const [label, secs] of [["seconds", 1], ["minutes", 60], ["hours", 3600], ["days", 86400]] as const) {
+      unit.append(Object.assign(el("option", "", label), { value: String(secs) }));
+    }
+    unit.value = "60";
+    const go = el("button", "", "Time out");
+    go.onclick = () => {
+      const secs = Math.round(Number(amount.value) * Number(unit.value));
+      if (!(secs > 0)) return;
+      modAction(v, m, "timeout", secs);
+    };
+    amount.onkeydown = (e) => {
+      if (e.key === "Enter") go.click();
+    };
+    custom.append(amount, unit, go);
+    const bans = el("div", "mod-bans");
+    const ban = el("button", "danger", "Ban");
+    ban.onclick = () => modAction(v, m, "ban");
+    const unban = el("button", "", "Unban");
+    unban.onclick = () => modAction(v, m, "unban");
+    bans.append(ban, unban);
+    card.querySelector(".mod-time")!.append(custom, bans);
+
+    const roles = group("mod-roles");
+    roles("Mod", () => modAction(v, m, "mod"));
+    roles("Unmod", () => modAction(v, m, "unmod"));
     if (m.platform === "twitch") {
-      b("Unban", () => modAction(v, m, "unban"));
-      b("Mod", () => modAction(v, m, "mod"));
-      b("VIP", () => modAction(v, m, "vip"));
-    } else b("Mod", () => modAction(v, m, "mod"));
-    card.append(grid);
+      roles("VIP", () => modAction(v, m, "vip"));
+      roles("Unvip", () => modAction(v, m, "unvip"));
+    }
   }
 
   const actions = el("div", "card-actions");
@@ -828,11 +890,22 @@ function renderTabs() {
   add.title = "New tab (Ctrl+T)";
   add.setAttribute("aria-label", "New tab");
   add.onclick = () => channelDialog({ mode: "tab" });
+  const top = el("button", `tab gear${S.general.alwaysOnTop ? " on" : ""}`);
+  top.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5z"/><path d="M12 14v6"/></svg>`;
+  top.title = S.general.alwaysOnTop ? "Always on top: on (click to turn off)" : "Keep Chat+ on top of other windows";
+  top.setAttribute("aria-label", "Always on top");
+  top.setAttribute("aria-pressed", String(S.general.alwaysOnTop));
+  top.onclick = () => {
+    S.general.alwaysOnTop = !S.general.alwaysOnTop;
+    applyOnTop();
+    save();
+    renderTabs();
+  };
   const gear = el("button", "tab gear", "⚙");
   gear.title = "Settings";
   gear.setAttribute("aria-label", "Settings");
   gear.onclick = () => openSettings();
-  tabBar.append(add, el("span", "grow"), gear);
+  tabBar.append(add, el("span", "grow"), top, gear);
 }
 
 function renameTab(t: Tab) {
@@ -895,7 +968,12 @@ function renderStatusBar() {
   statusBar.append(o);
 }
 
+function applyOnTop() {
+  getCurrentWindow().setAlwaysOnTop(S.general.alwaysOnTop).catch(console.error);
+}
+
 function renderAll() {
+  applyOnTop();
   document.documentElement.style.setProperty("--fs", `${S.general.fontSize}px`);
   renderTabs();
   splitsEl.replaceChildren();

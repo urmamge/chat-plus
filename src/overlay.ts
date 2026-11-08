@@ -56,9 +56,11 @@ function apply(s: Settings) {
       --bg: ${bg};
     }
     body { ${P.background === "solid" ? "background: var(--bg);" : ""} text-align: ${P.align}; }
-    .list { justify-content: ${P.newestAt === "bottom" ? "flex-end" : "flex-start"}; align-items: ${P.align === "right" ? "flex-end" : "flex-start"}; }
+    .list {
+      mask-image: linear-gradient(to ${P.newestAt === "bottom" ? "bottom" : "top"}, transparent, #000 1.6em);
+      justify-content: ${P.newestAt === "bottom" ? "flex-end" : "flex-start"}; align-items: ${P.align === "right" ? "flex-end" : "flex-start"}; }
     .msg { ${P.background === "bubble" ? "background: var(--bg); padding: .25em .55em; border-radius: .45em;" : ""} }
-    .pinned { ${P.pinPosition === "top" ? "top: 12px;" : "bottom: 12px;"} }
+    .pinned { order: ${P.pinPosition === "top" ? -1 : 1}; }
     .msg.anim-slide { animation: slide .3s ease-out; }
     .msg.anim-fade { animation: fade .4s ease-out; }
   `;
@@ -122,6 +124,11 @@ function renderPin() {
   pinBox.hidden = false;
 }
 
+// Keep the newest messages in view when a pin takes space away from the chat.
+new ResizeObserver(() => {
+  if (P?.newestAt === "bottom") list.scrollTop = list.scrollHeight;
+}).observe(list);
+
 function onData(d: any) {
   if (d.type === "settings") return apply(withDefaults(d.settings));
   if (d.type === "pin") {
@@ -176,6 +183,16 @@ if (preview) {
   const wait = setInterval(() => {
     if (!P) return;
     clearInterval(wait);
+    // A sample pin, so the preview shows where pinned messages go.
+    if (!pinned) {
+      pinned = {
+        id: "demo-pin", platform: "youtube", channel: "demo", ts: Date.now(),
+        author: { id: "pin", login: "leah", display: "@Leah", color: null, badges: [], isMod: false, isBroadcaster: false },
+        fragments: [{ type: "text", text: "are you doing the challenge later?" }], text: "are you doing the challenge later?",
+        kind: "chat", action: false, firstMsg: false, eventText: null, replyTo: null, history: false,
+      };
+      renderPin();
+    }
     for (let k = 0; k < 4; k++) tick();
     setInterval(tick, 2200);
   }, 100);

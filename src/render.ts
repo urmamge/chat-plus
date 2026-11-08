@@ -65,6 +65,7 @@ export function renderMessage(m: ChatMessage, o: RenderOpts): HTMLElement {
   root.dataset.id = m.id;
   root.dataset.channel = m.channel;
   root.dataset.user = m.author.id;
+  root.dataset.ts = String(m.ts);
   if (m.action) root.classList.add("action");
   if (m.firstMsg) root.classList.add("first");
   if (m.deleted) root.classList.add("deleted");

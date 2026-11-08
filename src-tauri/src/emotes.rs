@@ -142,6 +142,10 @@ impl Emotes {
         *self.badges_global.write() = Self::parse_badges(v);
     }
 
+    pub fn has_global_badges(&self) -> bool {
+        !self.badges_global.read().is_empty()
+    }
+
     pub fn has_channel_badges(&self, room_id: &str) -> bool {
         self.badges_channel.read().contains_key(room_id)
     }

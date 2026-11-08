@@ -101,6 +101,7 @@ export interface Settings {
     logging: boolean;
     thirdPartyEmotes: boolean;
     sendToAllByDefault: boolean;
+    alwaysOnTop: boolean;
   };
   highlights: {
     words: string;
@@ -159,7 +160,7 @@ export function defaultSettings(): Settings {
     version: 1,
     tabs: [],
     activeTab: "",
-    general: { chatWidth: 340, fontSize: 13, timestamps: true, logging: true, thirdPartyEmotes: true, sendToAllByDefault: true },
+    general: { chatWidth: 340, fontSize: 13, timestamps: true, logging: true, thirdPartyEmotes: true, sendToAllByDefault: true, alwaysOnTop: false },
     highlights: { words: "", firstTime: true, ignoredUsers: "", ignoredPhrases: "" },
     accounts: { twitchClientId: "", youtubeClientId: "", youtubeClientSecret: "" },
     overlays: [],
