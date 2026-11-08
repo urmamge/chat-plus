@@ -231,7 +231,7 @@ function renderHeader(v: SplitView) {
   for (const c of v.split.channels) {
     const st = statuses.get(channelKey(c));
     const chip = el("span", "chip");
-    chip.append(el("span", `sq pi-${c.platform}`));
+    chip.append(platformIcon(c.platform));
     const label = !st || st.state === "connecting" ? "…" : st.state === "error" ? "!" : st.live === false ? "off" : st.viewers != null ? compact(st.viewers) : st.live ? "live" : "on";
     chip.append(label);
     chip.title = `${PLATFORMS[c.platform].label} · ${channelLabel(c)}${st?.detail ? ` · ${st.detail}` : ""}`;

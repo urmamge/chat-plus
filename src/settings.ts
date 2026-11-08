@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
-import { el } from "./render";
+import { el, platformIcon } from "./render";
 import { defaultOverlay, OverlayProfile, Platform, PLATFORMS, Settings, uid, withDefaults } from "./types";
 
 let S: Settings;
@@ -202,7 +202,7 @@ function accountsPage() {
     const box = el("div", "acct");
     const name = accounts[p];
     const head = el("div", "acct-head");
-    head.append(Object.assign(el("span", `pi pi-${p}`, PLATFORMS[p].letter)), el("strong", "", name ? `${PLATFORMS[p].label} · ${name}` : PLATFORMS[p].label));
+    head.append(platformIcon(p), el("strong", "", name ? `${PLATFORMS[p].label} · ${name}` : PLATFORMS[p].label));
     head.append(el("span", name ? "ok" : "muted", name ? "Signed in" : "Read only"));
     const btn = el("button", name ? "" : "primary", name ? "Sign out" : "Sign in");
     const out = el("div", "acct-out");
@@ -370,7 +370,7 @@ function overlayPage() {
 
   const iconInputs = (["twitch", "youtube"] as Platform[]).map((pl) => {
     const r = el("div", "icon-pick");
-    const prevImg = p.customIcons[pl] ? Object.assign(el("img", "pi"), { src: p.customIcons[pl] }) : Object.assign(el("span", `pi pi-${pl}`, PLATFORMS[pl].letter));
+    const prevImg = p.customIcons[pl] ? Object.assign(el("img", "pi"), { src: p.customIcons[pl] }) : platformIcon(pl);
     const f = el("input");
     f.type = "file";
     f.accept = "image/*";

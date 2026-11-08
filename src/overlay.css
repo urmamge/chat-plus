@@ -19,20 +19,22 @@ body.preview {
 .missing { font: 16px system-ui, sans-serif; color: #fff; background: #b91c1c; padding: 10px 14px; border-radius: 6px; text-shadow: none; }
 .msg { line-height: 1.3; max-width: 100%; overflow-wrap: anywhere; transition: opacity .5s; }
 .msg.out { opacity: 0; }
-.msg .line.stacked .head { display: block; }
+.msg .line.stacked .head { display: flex; }
 .msg .line.stacked .body { display: block; }
-.head { white-space: nowrap; }
+/* Timestamp, platform logo, badges and name share one centre line. */
+.head { display: inline-flex; align-items: center; gap: .3em; height: 1.3em; vertical-align: top; white-space: nowrap; }
+.head .ts, .head .badge, .head .badge-t { margin: 0; vertical-align: 0; }
+.head .colon { margin-left: -.3em; }
 .ts { opacity: .7; font-size: .75em; margin-right: .35em; }
 .pi {
-  display: inline-flex; align-items: center; justify-content: center; vertical-align: -0.15em;
-  width: 1em; height: 1em; border-radius: .2em; font-size: .8em; font-weight: 800; text-shadow: none; margin-right: .3em;
-  object-fit: contain;
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 1.3em; height: 1.3em; border-radius: .2em; font-size: .8em; font-weight: 800; text-shadow: none;
+  object-fit: contain; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6));
 }
-.pi-twitch { background: #9147ff; color: #fff; }
-.pi-youtube { background: #e62117; color: #fff; }
+.pi svg { width: 100%; height: 100%; display: block; }
 .pi-kick { background: #53fc18; color: #0e0e10; }
 img.pi { background: none; width: 1.15em; height: 1.15em; }
-.badge { height: 1em; vertical-align: -0.12em; margin-right: .25em; }
+.badge { height: 1em; width: auto; display: block; }
 .badge-t {
   display: inline-block; font-size: .55em; font-weight: 800; padding: .1em .35em; border-radius: .25em; margin-right: .35em;
   vertical-align: .2em; text-shadow: none; color: #fff; background: #52525b;

@@ -20,6 +20,16 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, 
   return e;
 }
 
+/** The platforms' own logos: Twitch's Glitch and YouTube's play button. */
+const LOGOS: Partial<Record<Platform, string>> = {
+  twitch:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M6.86 1.71h13.71v9.43l-3.43 3.43h-3.43l-3 3v-3H6.86z"/>' +
+    '<path fill="#9146ff" d="M11.57 4.71h1.72v5.15h-1.72zm4.72 0H18v5.15h-1.71zM6 0 1.71 4.29v15.42h5.15V24l4.28-4.29h3.43L22.29 12V0zm14.57 11.14-3.43 3.43h-3.43l-3 3v-3H6.86V1.71h13.71z"/></svg>',
+  youtube:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#ff0000" d="M23.5 6.19a3.02 3.02 0 0 0-2.12-2.14C19.5 3.55 12 3.55 12 3.55s-7.5 0-9.38.5A3.02 3.02 0 0 0 .5 6.19C0 8.07 0 12 0 12s0 3.93.5 5.81a3.02 3.02 0 0 0 2.12 2.14c1.88.5 9.38.5 9.38.5s7.5 0 9.38-.5a3.02 3.02 0 0 0 2.12-2.14C24 15.93 24 12 24 12s0-3.93-.5-5.81z"/>' +
+    '<path fill="#fff" d="M9.55 15.57V8.43L15.82 12z"/></svg>',
+};
+
 export function platformIcon(p: Platform, custom?: string): HTMLElement {
   if (custom) {
     const img = el("img", "pi");
@@ -27,8 +37,10 @@ export function platformIcon(p: Platform, custom?: string): HTMLElement {
     img.alt = PLATFORMS[p].label;
     return img;
   }
-  const s = el("span", `pi pi-${p}`, PLATFORMS[p].letter);
+  const s = el("span", `pi pi-${p}`);
   s.title = PLATFORMS[p].label;
+  if (LOGOS[p]) s.innerHTML = LOGOS[p];
+  else s.textContent = PLATFORMS[p].letter;
   return s;
 }
 
