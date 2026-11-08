@@ -200,6 +200,28 @@ fn emote_names(st: St, channel: String) -> Vec<String> {
 }
 
 #[tauri::command]
+async fn set_chat_mode(st: St<'_>, channel: String, mode: String, value: Value) -> Result<(), String> {
+    let name = channel.strip_prefix("twitch:").ok_or("Chat modes are Twitch only")?;
+    twitch::set_mode(&st, name, &mode, &value).await.map_err(err)
+}
+
+#[tauri::command]
+fn chat_modes(st: St, channel: String) -> Value {
+    channel.strip_prefix("twitch:").and_then(|c| twitch::modes_of(&st, c)).map(|m| json!(m)).unwrap_or(Value::Null)
+}
+
+#[tauri::command]
+async fn twitch_needs_relogin(st: St<'_>) -> Result<bool, String> {
+    Ok(twitch::needs_relogin(&st).await)
+}
+
+#[tauri::command]
+async fn chatters(st: St<'_>, channel: String) -> Result<Value, String> {
+    let name = channel.strip_prefix("twitch:").ok_or("Only Twitch has a chatter list")?;
+    twitch::chatters(&st, name).await.map_err(err)
+}
+
+#[tauri::command]
 fn pin_message(st: St, msg: Value) {
     *st.pinned.lock() = msg.clone();
     let _ = st.overlay_tx.send(json!({ "type": "pin", "msg": msg }));
@@ -315,6 +337,10 @@ pub fn run() {
             user_info,
             emote_names,
             pin_message,
+            set_chat_mode,
+            chat_modes,
+            chatters,
+            twitch_needs_relogin,
             overlay_info,
             open_logs
         ])

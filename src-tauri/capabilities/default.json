@@ -4,7 +4,8 @@
   "description": "Main and settings windows",
   "windows": [
     "main",
-    "settings"
+    "settings",
+    "chatters"
   ],
   "permissions": [
     "core:default",
@@ -21,6 +22,11 @@
     "core:window:allow-close",
     "core:webview:allow-create-webview-window",
     "opener:default",
-    "autostart:default"
+    "autostart:default",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-title"
   ]
 }

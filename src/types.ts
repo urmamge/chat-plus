@@ -47,7 +47,11 @@ export type ChatEvent =
   | { type: "delete"; channel: string; id: string }
   | { type: "clearUser"; channel: string; userId: string }
   | { type: "clearChat"; channel: string }
+  | { type: "modes"; channel: string; modes: RoomModes }
   | { type: "status"; channel: string; state: string; live: boolean | null; viewers: number | null; detail: string | null };
+
+/** A Twitch channel's chat modes. slow: seconds (0 = off); followers: minutes (-1 = off). */
+export interface RoomModes { emoteOnly: boolean; subsOnly: boolean; slow: number; followers: number; unique: boolean }
 
 export interface ChannelRef { platform: Platform; name: string }
 export interface Split { id: string; channels: ChannelRef[] }

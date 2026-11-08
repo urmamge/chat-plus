@@ -15,7 +15,7 @@ use tauri::Emitter;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
-const SCOPES: &str = "user:read:chat user:write:chat moderator:manage:banned_users moderator:manage:chat_messages channel:manage:moderators channel:manage:vips";
+const SCOPES: &str = "user:read:chat user:write:chat moderator:manage:banned_users moderator:manage:chat_messages channel:manage:moderators channel:manage:vips moderator:manage:chat_settings moderator:read:chatters";
 
 pub enum IrcCmd {
     Join(String),
@@ -36,13 +36,15 @@ pub struct Twitch {
     /// channel login -> room (broadcaster) id
     pub rooms: RwLock<HashMap<String, String>>,
     pub auth: tokio::sync::Mutex<Option<TwitchAuth>>,
+    /// channel login -> current chat modes
+    pub modes: RwLock<HashMap<String, RoomModes>>,
 }
 
 impl Twitch {
     pub fn new() -> (Self, mpsc::UnboundedReceiver<IrcCmd>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let auth = secrets::load::<TwitchAuth>("twitch");
-        (Twitch { irc: tx, rooms: RwLock::new(HashMap::new()), auth: tokio::sync::Mutex::new(auth) }, rx)
+        (Twitch { irc: tx, rooms: RwLock::new(HashMap::new()), auth: tokio::sync::Mutex::new(auth), modes: RwLock::new(HashMap::new()) }, rx)
     }
 }
 
@@ -270,7 +272,23 @@ fn handle_line(st: &Arc<AppState>, line: &str, history: bool) {
             Some(uid) => st.emit(ChatEvent::ClearUser { channel: ckey, user_id: uid.to_string() }),
             None => st.emit(ChatEvent::ClearChat { channel: ckey }),
         },
-        "ROOMSTATE" => st.emit(status(&ckey, "connected", None, None)),
+        "ROOMSTATE" => {
+            if !history {
+                // ROOMSTATE sends every mode on join, then only the ones that changed.
+                let modes = {
+                    let mut all = st.twitch.modes.write();
+                    let md = all.entry(channel.clone()).or_default();
+                    if let Some(v) = tag(&m, "emote-only") { md.emote_only = v == "1"; }
+                    if let Some(v) = tag(&m, "subs-only") { md.subs_only = v == "1"; }
+                    if let Some(v) = tag(&m, "r9k") { md.unique = v == "1"; }
+                    if let Some(v) = tag(&m, "slow").and_then(|v| v.parse().ok()) { md.slow = v; }
+                    if let Some(v) = tag(&m, "followers-only").and_then(|v| v.parse().ok()) { md.followers = v; }
+                    md.clone()
+                };
+                st.emit(ChatEvent::Modes { channel: ckey.clone(), modes });
+            }
+            st.emit(status(&ckey, "connected", None, None))
+        }
         "NOTICE" if !history => {
             if let Some(t) = m.trailing {
                 st.emit(ChatEvent::Message { msg: ChatMessage::system(Platform::Twitch, &ckey, t) });
@@ -438,7 +456,11 @@ pub async fn helix(st: &AppState, method: reqwest::Method, path: &str, query: &[
         let text = r.text().await.unwrap_or_default();
         let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if !code.is_success() {
-            bail!("{}", v["message"].as_str().unwrap_or(code.as_str()));
+            let msg = v["message"].as_str().unwrap_or(code.as_str());
+            if msg.to_lowercase().contains("missing scope") {
+                bail!("Chat+ needs a new Twitch permission for this. Sign out of Twitch and sign in again in Settings → Accounts");
+            }
+            bail!("{msg}");
         }
         return Ok(v);
     }
@@ -620,4 +642,64 @@ mod tests {
         assert_eq!(m.params, vec!["#urmamge"]);
         assert_eq!(m.trailing, None);
     }
+}
+
+/// Turns a chat mode on or off. `value`: true/false for emote/subs/unique, seconds for slow
+/// (0 = off), minutes for followers (-1 = off).
+pub async fn set_mode(st: &AppState, channel: &str, mode: &str, value: &Value) -> Result<()> {
+    let me = me(st).await.ok_or_else(|| anyhow!("Sign in to Twitch to change chat modes"))?;
+    let room = room_of(st, channel)?;
+    let on = value.as_bool().unwrap_or(false);
+    let n = value.as_i64().unwrap_or(0);
+    let body = match mode {
+        "emote" => json!({ "emote_mode": on }),
+        "subs" => json!({ "subscriber_mode": on }),
+        "unique" => json!({ "unique_chat_mode": on }),
+        "slow" if n > 0 => json!({ "slow_mode": true, "slow_mode_wait_time": n }),
+        "slow" => json!({ "slow_mode": false }),
+        "followers" if n >= 0 => json!({ "follower_mode": true, "follower_mode_duration": n }),
+        "followers" => json!({ "follower_mode": false }),
+        _ => bail!("Unknown chat mode {mode}"),
+    };
+    helix(st, reqwest::Method::PATCH, "chat/settings", &[("broadcaster_id", room), ("moderator_id", me.user_id)], Some(body)).await?;
+    Ok(())
+}
+
+/// Everyone in a channel's chat right now (Twitch only tells moderators).
+pub async fn chatters(st: &AppState, channel: &str) -> Result<Value> {
+    let me = me(st).await.ok_or_else(|| anyhow!("Sign in to Twitch to see the full chatter list"))?;
+    let room = room_of(st, channel)?;
+    let mut users = Vec::new();
+    let mut total = 0;
+    let mut cursor: Option<String> = None;
+    for _ in 0..10 {
+        let mut q = vec![("broadcaster_id", room.clone()), ("moderator_id", me.user_id.clone()), ("first", "1000".to_string())];
+        if let Some(c) = &cursor {
+            q.push(("after", c.clone()));
+        }
+        let v = helix(st, reqwest::Method::GET, "chat/chatters", &q, None).await?;
+        total = v["total"].as_u64().unwrap_or(0);
+        for u in v["data"].as_array().into_iter().flatten() {
+            users.push(json!({ "login": u["user_login"], "display": u["user_name"] }));
+        }
+        cursor = v["pagination"]["cursor"].as_str().map(String::from);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    Ok(json!({ "total": total, "users": users }))
+}
+
+pub fn modes_of(st: &AppState, channel: &str) -> Option<RoomModes> {
+    st.twitch.modes.read().get(channel).cloned()
+}
+
+/// True when the saved Twitch login is missing permissions newer versions of Chat+ ask for.
+pub async fn needs_relogin(st: &AppState) -> bool {
+    let Some(a) = me(st).await else { return false };
+    let Ok(r) = st.http.get("https://id.twitch.tv/oauth2/validate").header("Authorization", format!("OAuth {}", a.access)).send().await else { return false };
+    let Ok(v) = r.json::<Value>().await else { return false };
+    let Some(have) = v["scopes"].as_array() else { return false };
+    let have: HashSet<&str> = have.iter().filter_map(|s| s.as_str()).collect();
+    SCOPES.split(' ').any(|s| !have.contains(s))
 }

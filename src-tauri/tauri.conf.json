@@ -18,7 +18,8 @@
         "width": 340,
         "height": 800,
         "minWidth": 280,
-        "minHeight": 300
+        "minHeight": 300,
+        "decorations": false
       }
     ],
     "security": {

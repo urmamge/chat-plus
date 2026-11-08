@@ -7,7 +7,7 @@ import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { el, platformIcon, renderMessage, RenderOpts, time } from "./render";
 import {
   ChannelRef, channelKey, channelLabel, ChatEvent, ChatMessage, lines, parseChannel, Platform, PLATFORMS,
-  Settings, Split, Tab, uid, withDefaults, defaultOverlay,
+  Settings, Split, Tab, uid, withDefaults, defaultOverlay, RoomModes,
 } from "./types";
 
 type Accounts = { twitch: string | null; youtube: string | null };
@@ -42,6 +42,7 @@ let accounts: Accounts = { twitch: null, youtube: null };
 const buffers = new Map<string, ChatMessage[]>();
 const byId = new Map<string, ChatMessage>();
 const statuses = new Map<string, Status>();
+const modes = new Map<string, RoomModes>();
 const unread = new Map<string, number>();
 const chatters = new Map<string, Map<string, string>>();
 const emoteCache = new Map<string, string[]>();
@@ -149,6 +150,10 @@ function onEvent(ev: ChatEvent) {
     case "delete": return markDeleted((m) => m.id === ev.id, ev.channel);
     case "clearUser": return markDeleted((m) => m.author.id === ev.userId, ev.channel);
     case "clearChat": return onMessage(system(ev.channel, "Chat was cleared by a moderator"));
+    case "modes":
+      modes.set(ev.channel, ev.modes);
+      for (const v of views) if (v.keys.has(ev.channel)) renderHeader(v);
+      return;
     case "status": {
       const prev = statuses.get(ev.channel);
       statuses.set(ev.channel, {
@@ -221,6 +226,38 @@ function splitTitle(sp: Split): string {
   return new Set(names.map((n) => n.toLowerCase())).size === 1 ? names[0] : sp.channels.map(channelLabel).join(" + ");
 }
 
+const ICONS = {
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+  modes: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20c0-3-1.7-5.2-4.3-5.8"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  pin: '<path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5z"/><path d="M12 14v6"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  min: '<path d="M5 12h14"/>',
+  max: '<rect x="5" y="5" width="14" height="14" rx="1"/>',
+  restore: '<rect x="4" y="8" width="12" height="12" rx="1"/><path d="M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3"/>',
+};
+
+function iconBtn(icon: keyof typeof ICONS, label: string, onclick: () => void, cls = "icon-btn") {
+  const b = el("button", cls);
+  b.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[icon]}</svg>`;
+  b.title = label;
+  b.setAttribute("aria-label", label.replace(/ \(.*\)$/, ""));
+  b.onclick = onclick;
+  return b;
+}
+
+function describeModes(m: RoomModes): string[] {
+  const out: string[] = [];
+  if (m.emoteOnly) out.push("Emote only");
+  if (m.subsOnly) out.push("Subscribers only");
+  if (m.slow > 0) out.push(`Slow mode ${duration(m.slow)}`);
+  if (m.followers >= 0) out.push(m.followers === 0 ? "Followers only" : `Followers only (${duration(m.followers * 60)})`);
+  if (m.unique) out.push("Unique chat");
+  return out;
+}
+
 function renderHeader(v: SplitView) {
   const h = v.header;
   h.replaceChildren();
@@ -232,30 +269,71 @@ function renderHeader(v: SplitView) {
     const st = statuses.get(channelKey(c));
     const chip = el("span", "chip");
     chip.append(platformIcon(c.platform));
-    const label = !st || st.state === "connecting" ? "…" : st.state === "error" ? "!" : st.live === false ? "off" : st.viewers != null ? compact(st.viewers) : st.live ? "live" : "on";
-    chip.append(label);
-    chip.title = `${PLATFORMS[c.platform].label} · ${channelLabel(c)}${st?.detail ? ` · ${st.detail}` : ""}`;
+    // Just the logo, plus the viewer count when it's known.
+    const label = st?.state === "error" ? "!" : st?.viewers != null && st.live !== false ? compact(st.viewers) : "";
+    if (label) chip.append(label);
+    else chip.classList.add("bare");
+    const state = !st || st.state === "connecting" ? "connecting" : st.state === "error" ? "problem" : st.live === false ? "offline" : st.live ? "live" : "connected";
+    chip.title = `${PLATFORMS[c.platform].label} · ${channelLabel(c)} · ${state}${st?.detail ? ` · ${st.detail}` : ""}`;
     if (st?.state === "error") chip.classList.add("err");
-    if (st?.live === false) chip.classList.add("dim");
+    if (st?.live === false || !st || st.state === "connecting") chip.classList.add("dim");
     h.append(chip);
   }
   h.append(el("span", "grow"));
-  const search = el("button", "icon-btn", "⌕");
-  search.title = "Search this chat (Ctrl+F)";
-  search.setAttribute("aria-label", "Search this chat");
-  search.onclick = () => toggleSearch(v);
-  const add = el("button", "icon-btn", "+");
-  add.title = "Open another chat beside this one";
-  add.setAttribute("aria-label", "Open a split");
-  add.onclick = () => channelDialog({ mode: "split" });
-  h.append(search, add);
-  if ((activeTab()?.splits.length ?? 0) > 1) {
-    const close = el("button", "icon-btn", "×");
-    close.title = "Close this chat";
-    close.setAttribute("aria-label", "Close split");
-    close.onclick = () => closeSplit(v.split);
-    h.append(close);
+  h.append(iconBtn("search", "Search this chat (Ctrl+F)", () => toggleSearch(v)));
+  const twitch = v.split.channels.filter((c) => c.platform === "twitch");
+  if (twitch.length) {
+    const active = twitch.flatMap((c) => describeModes(modes.get(channelKey(c)) ?? defaultModes()));
+    const b = iconBtn("modes", active.length ? `Chat modes: ${active.join(", ")}` : "Chat modes (emote only, slow mode…)", () => {
+      const r = b.getBoundingClientRect();
+      modesMenu(v, twitch, r.left, r.bottom + 4);
+    });
+    if (active.length) b.classList.add("on");
+    h.append(b);
   }
+  h.append(iconBtn("users", "Chatter list", () => openChatters(v)));
+  h.append(iconBtn("plus", "Open another chat beside this one", () => channelDialog({ mode: "split" })));
+  if ((activeTab()?.splits.length ?? 0) > 1) h.append(iconBtn("close", "Close this chat", () => closeSplit(v.split)));
+}
+
+const defaultModes = (): RoomModes => ({ emoteOnly: false, subsOnly: false, slow: 0, followers: -1, unique: false });
+
+function modesMenu(v: SplitView, channels: ChannelRef[], x: number, y: number) {
+  const menu = el("div", "menu modes-menu");
+  const set = (key: string, mode: string, value: boolean | number) => {
+    closePopups();
+    invoke("set_chat_mode", { channel: key, mode, value }).catch((e) => localNote(v, String(e)));
+  };
+  for (const c of channels) {
+    const key = channelKey(c);
+    const m = modes.get(key) ?? defaultModes();
+    if (channels.length > 1) menu.append(el("div", "menu-head", channelLabel(c)));
+    const toggle = (label: string, on: boolean, mode: string) => {
+      const b = el("button", on ? "checked" : "", label);
+      b.setAttribute("role", "menuitemcheckbox");
+      b.setAttribute("aria-checked", String(on));
+      b.onclick = () => set(key, mode, !on);
+      menu.append(b);
+    };
+    toggle("Emote only", m.emoteOnly, "emote");
+    toggle("Subscribers only", m.subsOnly, "subs");
+    toggle("Unique chat (no repeated messages)", m.unique, "unique");
+    const pick = (label: string, current: number, off: number, options: [string, number][], mode: string) => {
+      const row = el("label", "menu-row");
+      row.append(el("span", current !== off ? "on" : "", label));
+      const sel = el("select");
+      for (const [l, val] of options) sel.append(Object.assign(el("option", "", l), { value: String(val) }));
+      if (!options.some(([, val]) => val === current)) sel.append(Object.assign(el("option", "", String(current)), { value: String(current) }));
+      sel.value = String(current);
+      sel.onchange = () => set(key, mode, Number(sel.value));
+      row.append(sel);
+      menu.append(row);
+    };
+    pick("Slow mode", m.slow, 0, [["Off", 0], ["3s", 3], ["5s", 5], ["10s", 10], ["20s", 20], ["30s", 30], ["1m", 60], ["2m", 120]], "slow");
+    pick("Followers only", m.followers, -1, [["Off", -1], ["Any follower", 0], ["10m", 10], ["30m", 30], ["1h", 60], ["1d", 1440], ["1w", 10080], ["1 month", 43200], ["3 months", 129600]], "followers");
+  }
+  if (!accounts.twitch) menu.append(el("div", "muted menu-note", "Sign in to Twitch to change these."));
+  popupAt(menu, x, y);
 }
 
 function compact(n: number) {
@@ -854,7 +932,39 @@ function channelDialog(o: { mode: "tab" | "split" | "edit"; split?: Split }) {
 
 // ---------------------------------------------------------------- tabs, status bar, layout
 
-let tabBar: HTMLElement, splitsEl: HTMLElement, statusBar: HTMLElement;
+let tabBar: HTMLElement, splitsEl: HTMLElement, statusBar: HTMLElement, titleBar: HTMLElement;
+let maximized = false;
+
+/** Our own title bar (the window has no Windows frame), so pin and settings sit beside minimise and maximise. */
+function renderTitleBar() {
+  const w = getCurrentWindow();
+  titleBar.replaceChildren();
+  const brand = el("div", "tb-brand");
+  brand.setAttribute("data-tauri-drag-region", "");
+  const logo = el("img", "tb-logo");
+  logo.src = "/icon.svg";
+  logo.alt = "";
+  logo.setAttribute("data-tauri-drag-region", "");
+  const name = el("span", "", "Chat+");
+  name.setAttribute("data-tauri-drag-region", "");
+  brand.append(logo, name);
+  const top = iconBtn("pin", S.general.alwaysOnTop ? "Always on top: on (click to turn off)" : "Keep Chat+ on top of other windows", () => {
+    S.general.alwaysOnTop = !S.general.alwaysOnTop;
+    applyOnTop();
+    save();
+    renderTitleBar();
+  }, `tb-btn${S.general.alwaysOnTop ? " on" : ""}`);
+  top.setAttribute("aria-pressed", String(S.general.alwaysOnTop));
+  titleBar.append(
+    brand,
+    top,
+    iconBtn("gear", "Settings (Ctrl+,)", () => openSettings(), "tb-btn"),
+    iconBtn("min", "Minimise", () => w.minimize(), "tb-btn"),
+    iconBtn(maximized ? "restore" : "max", maximized ? "Restore" : "Maximise", () => w.toggleMaximize(), "tb-btn"),
+    iconBtn("close", "Close", () => w.close(), "tb-btn tb-close"),
+  );
+}
+
 
 function renderTabs() {
   tabBar.replaceChildren();
@@ -890,22 +1000,8 @@ function renderTabs() {
   add.title = "New tab (Ctrl+T)";
   add.setAttribute("aria-label", "New tab");
   add.onclick = () => channelDialog({ mode: "tab" });
-  const top = el("button", `tab gear${S.general.alwaysOnTop ? " on" : ""}`);
-  top.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5z"/><path d="M12 14v6"/></svg>`;
-  top.title = S.general.alwaysOnTop ? "Always on top: on (click to turn off)" : "Keep Chat+ on top of other windows";
-  top.setAttribute("aria-label", "Always on top");
-  top.setAttribute("aria-pressed", String(S.general.alwaysOnTop));
-  top.onclick = () => {
-    S.general.alwaysOnTop = !S.general.alwaysOnTop;
-    applyOnTop();
-    save();
-    renderTabs();
-  };
-  const gear = el("button", "tab gear", "⚙");
-  gear.title = "Settings";
-  gear.setAttribute("aria-label", "Settings");
-  gear.onclick = () => openSettings();
-  tabBar.append(add, el("span", "grow"), top, gear);
+  tabBar.append(add);
+  renderTitleBar();
 }
 
 function renameTab(t: Tab) {
@@ -1025,6 +1121,58 @@ async function fitWindow() {
 }
 let lastWidth = 0;
 
+/** Opens the chatter list beside the main window (or points the open one at this chat). */
+async function openChatters(v: SplitView) {
+  const keys = [...v.keys];
+  const title = `Chatters · ${splitTitle(v.split)}`;
+  const existing = await WebviewWindow.getByLabel("chatters");
+  if (existing) {
+    await emit("chatters-show", { keys, title });
+    await existing.setFocus();
+    return;
+  }
+  const w = getCurrentWindow();
+  const sf = await w.scaleFactor();
+  const pos = (await w.outerPosition()).toLogical(sf);
+  const size = (await w.outerSize()).toLogical(sf);
+  const width = 260;
+  let x = pos.x + size.width;
+  const mon = await currentMonitor();
+  if (mon) {
+    const right = (mon.position.x + mon.size.width) / mon.scaleFactor;
+    if (x + width > right) x = Math.max(mon.position.x / mon.scaleFactor, pos.x - width);
+  }
+  new WebviewWindow("chatters", {
+    url: `index.html#chatters/${encodeURIComponent(JSON.stringify(keys))}`,
+    title,
+    width,
+    height: size.height,
+    x,
+    y: pos.y,
+    minWidth: 200,
+    minHeight: 260,
+    alwaysOnTop: S.general.alwaysOnTop,
+  });
+}
+
+/** Everyone seen chatting in these channels, with their roles, for the chatter list. */
+function seenChatters(keys: string[]) {
+  const out: Record<string, unknown[]> = {};
+  for (const k of keys) {
+    const people = new Map<string, unknown>();
+    for (const m of buffers.get(k) ?? []) {
+      const a = m.author;
+      if (!a.display || m.kind === "system") continue;
+      people.set(a.login.toLowerCase(), {
+        login: a.login, display: a.display, color: a.color, platform: m.platform,
+        broadcaster: a.isBroadcaster, mod: a.isMod, vip: a.badges.some((b) => b.id === "vip"),
+      });
+    }
+    out[k] = [...people.values()];
+  }
+  return out;
+}
+
 export async function openSettings(page?: string) {
   const existing = await WebviewWindow.getByLabel("settings");
   if (existing) {
@@ -1078,10 +1226,21 @@ export async function startApp() {
   overlayClients = info.clients;
   pinned = info.pinned;
 
+  titleBar = el("header", "titlebar");
+  titleBar.setAttribute("data-tauri-drag-region", "");
   tabBar = el("nav", "tabs");
   splitsEl = el("main", "splits");
   statusBar = el("footer", "status");
-  app.append(tabBar, splitsEl, statusBar);
+  app.append(titleBar, tabBar, splitsEl, statusBar);
+  const win = getCurrentWindow();
+  maximized = await win.isMaximized();
+  await win.onResized(async () => {
+    const m = await win.isMaximized();
+    if (m !== maximized) {
+      maximized = m;
+      renderTitleBar();
+    }
+  });
   renderAll();
   syncChannels();
 
@@ -1110,6 +1269,11 @@ export async function startApp() {
   await listen<ChatMessage | null>("pinned", (e) => {
     pinned = e.payload;
     renderStatusBar();
+  });
+  await listen<string[]>("chatters-request", (e) => emit("chatters-seen", seenChatters(e.payload)));
+  await listen<{ keys: string[]; name: string }>("chatter-mention", (e) => {
+    const v = views.find((x) => e.payload.keys.some((k) => x.keys.has(k)));
+    if (v) insertText(v, `@${e.payload.name} `);
   });
   document.addEventListener("keydown", onKey);
 }

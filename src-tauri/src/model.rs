@@ -93,6 +93,8 @@ pub enum ChatEvent {
     Delete { channel: String, id: String },
     ClearUser { channel: String, user_id: String },
     ClearChat { channel: String },
+    /// A Twitch channel's chat modes (from ROOMSTATE)
+    Modes { channel: String, modes: RoomModes },
     Status {
         channel: String,
         /// connecting | connected | waiting | error
@@ -121,6 +123,24 @@ impl ChatMessage {
             reply_to: None,
             history: false,
         }
+    }
+}
+
+#[derive(Clone, Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomModes {
+    pub emote_only: bool,
+    pub subs_only: bool,
+    /// seconds between messages, 0 = off
+    pub slow: u64,
+    /// minutes someone must have followed for, -1 = off
+    pub followers: i64,
+    pub unique: bool,
+}
+
+impl Default for RoomModes {
+    fn default() -> Self {
+        RoomModes { emote_only: false, subs_only: false, slow: 0, followers: -1, unique: false }
     }
 }
 

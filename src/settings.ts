@@ -226,6 +226,11 @@ function accountsPage() {
     };
     head.append(btn);
     box.append(head, out);
+    if (p === "twitch" && name) {
+      invoke<boolean>("twitch_needs_relogin").then((needs) => {
+        if (needs) box.append(el("div", "warn", "This version of Chat+ can also change chat modes and show the chatter list, which needs extra Twitch permissions. Sign out and sign in again to allow them."));
+      });
+    }
     return box;
   };
   return [
