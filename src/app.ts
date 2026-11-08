@@ -1,0 +1,1037 @@
+// The main chat window: tabs, splits, sending, user cards and moderation.
+
+import { invoke } from "@tauri-apps/api/core";
+import { emit, listen } from "@tauri-apps/api/event";
+import { currentMonitor, getCurrentWindow, LogicalPosition, LogicalSize } from "@tauri-apps/api/window";
+import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { el, platformIcon, renderMessage, RenderOpts, time } from "./render";
+import {
+  ChannelRef, channelKey, channelLabel, ChatEvent, ChatMessage, lines, parseChannel, Platform, PLATFORMS,
+  Settings, Split, Tab, uid, withDefaults, defaultOverlay,
+} from "./types";
+
+type Accounts = { twitch: string | null; youtube: string | null };
+type Status = { state: string; live: boolean | null; viewers: number | null; detail: string | null };
+
+interface SplitView {
+  split: Split;
+  root: HTMLElement;
+  list: HTMLElement;
+  header: HTMLElement;
+  pill: HTMLElement;
+  input: HTMLInputElement;
+  replyBar: HTMLElement;
+  chips: HTMLElement;
+  searchBox: HTMLInputElement;
+  keys: Set<string>;
+  atBottom: boolean;
+  pending: number;
+  reply: ChatMessage | null;
+  targets: Set<string>;
+  filter: string;
+  history: string[];
+  histIdx: number;
+  comp: { start: number; end: number; list: string[]; idx: number } | null;
+}
+
+const MAX_BUFFER = 1000;
+const MAX_DOM = 500;
+
+let S: Settings;
+let accounts: Accounts = { twitch: null, youtube: null };
+const buffers = new Map<string, ChatMessage[]>();
+const byId = new Map<string, ChatMessage>();
+const statuses = new Map<string, Status>();
+const unread = new Map<string, number>();
+const chatters = new Map<string, Map<string, string>>();
+const emoteCache = new Map<string, string[]>();
+let views: SplitView[] = [];
+let focused: SplitView | null = null;
+let overlayClients = 0;
+let pinned: ChatMessage | null = null;
+const app = document.getElementById("app")!;
+
+// ---------------------------------------------------------------- settings
+
+let saveTimer = 0;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => invoke("save_settings", { settings: S }).catch(console.error), 250);
+}
+
+const activeTab = (): Tab | undefined => S.tabs.find((t) => t.id === S.activeTab) ?? S.tabs[0];
+
+function syncChannels() {
+  const keys = new Set<string>();
+  for (const t of S.tabs) for (const sp of t.splits) for (const c of sp.channels) keys.add(channelKey(c));
+  invoke("sync_channels", { keys: [...keys] });
+}
+
+const opts = (): RenderOpts => ({
+  timestamps: S.general.timestamps,
+  icons: true,
+  badges: true,
+  thirdPartyEmotes: S.general.thirdPartyEmotes,
+  nameMode: "user",
+});
+
+// ---------------------------------------------------------------- incoming chat
+
+function myNames(): string[] {
+  const n: string[] = [];
+  if (accounts.twitch) n.push(accounts.twitch.toLowerCase());
+  if (accounts.youtube) n.push(accounts.youtube.toLowerCase().replace(/^@/, ""));
+  return n;
+}
+
+function isIgnored(m: ChatMessage): boolean {
+  const users = lines(S.highlights.ignoredUsers);
+  if (users.includes(m.author.login.toLowerCase()) || users.includes(m.author.display.toLowerCase())) return true;
+  const text = m.text.toLowerCase();
+  return lines(S.highlights.ignoredPhrases).some((p) => text.includes(p));
+}
+
+function isHighlight(m: ChatMessage): boolean {
+  if (m.kind === "system") return false;
+  const text = m.text.toLowerCase();
+  const words = [...myNames(), ...lines(S.highlights.words)];
+  return words.some((w) => w && (text.includes("@" + w) || new RegExp(`(^|\\W)${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\W|$)`).test(text)));
+}
+
+function bufferOf(key: string) {
+  let b = buffers.get(key);
+  if (!b) buffers.set(key, (b = []));
+  return b;
+}
+
+function onMessage(m: ChatMessage) {
+  if (isIgnored(m)) return;
+  m.highlight = isHighlight(m);
+  const b = bufferOf(m.channel);
+  b.push(m);
+  byId.set(m.id, m);
+  if (b.length > MAX_BUFFER) byId.delete(b.shift()!.id);
+  if (m.author.display) {
+    let c = chatters.get(m.channel);
+    if (!c) chatters.set(m.channel, (c = new Map()));
+    c.delete(m.author.login.toLowerCase());
+    c.set(m.author.login.toLowerCase(), m.author.display);
+    if (c.size > 400) c.delete(c.keys().next().value!);
+  }
+  let shown = false;
+  for (const v of views) if (v.keys.has(m.channel)) {
+    append(v, m);
+    shown = true;
+  }
+  if (!m.history && m.kind !== "system") {
+    let changed = false;
+    for (const t of S.tabs) {
+      if (t.id === activeTab()?.id && shown) continue;
+      if (t.splits.some((sp) => sp.channels.some((c) => channelKey(c) === m.channel))) {
+        unread.set(t.id, (unread.get(t.id) ?? 0) + 1);
+        changed = true;
+      }
+    }
+    if (changed) renderTabs();
+  }
+}
+
+function markDeleted(sel: (m: ChatMessage) => boolean, channel: string) {
+  for (const m of buffers.get(channel) ?? []) if (sel(m)) {
+    m.deleted = true;
+    document.querySelectorAll(`.msg[data-id="${CSS.escape(m.id)}"]`).forEach((n) => n.classList.add("deleted"));
+  }
+}
+
+function onEvent(ev: ChatEvent) {
+  switch (ev.type) {
+    case "message": return onMessage(ev.msg);
+    case "delete": return markDeleted((m) => m.id === ev.id, ev.channel);
+    case "clearUser": return markDeleted((m) => m.author.id === ev.userId, ev.channel);
+    case "clearChat": return onMessage(system(ev.channel, "Chat was cleared by a moderator"));
+    case "status": {
+      const prev = statuses.get(ev.channel);
+      statuses.set(ev.channel, {
+        state: ev.state,
+        live: ev.live ?? prev?.live ?? null,
+        viewers: ev.viewers ?? (ev.live === false ? null : prev?.viewers ?? null),
+        detail: ev.detail,
+      });
+      for (const v of views) if (v.keys.has(ev.channel)) renderHeader(v);
+      renderStatusBar();
+      renderTabs();
+    }
+  }
+}
+
+function system(channel: string, text: string, error = false): ChatMessage {
+  return {
+    id: "local-" + uid(), platform: channel.split(":")[0] as Platform, channel, ts: Date.now(),
+    author: { id: "", login: "", display: "", color: null, badges: [], isMod: false, isBroadcaster: false },
+    fragments: [], text, kind: "system", action: false, firstMsg: false, eventText: null, replyTo: null, history: false, error,
+  };
+}
+
+function localNote(v: SplitView, text: string, error = true) {
+  const m = system([...v.keys][0] ?? "twitch:", text, error);
+  byId.set(m.id, m);
+  append(v, m);
+}
+
+// ---------------------------------------------------------------- splits
+
+function append(v: SplitView, m: ChatMessage) {
+  if (v.filter && !(`${m.author.display} ${m.text}`.toLowerCase().includes(v.filter))) return;
+  v.list.append(renderMessage(m, opts()));
+  while (v.list.childElementCount > MAX_DOM) v.list.firstElementChild!.remove();
+  if (v.atBottom) v.list.scrollTop = v.list.scrollHeight;
+  else if (!m.history) {
+    v.pending++;
+    v.pill.textContent = `${v.pending} new message${v.pending === 1 ? "" : "s"} ↓`;
+    v.pill.hidden = false;
+  }
+}
+
+function rebuild(v: SplitView) {
+  v.list.replaceChildren();
+  const all = [...v.keys].flatMap((k) => buffers.get(k) ?? []).sort((a, b) => a.ts - b.ts);
+  const frag = document.createDocumentFragment();
+  const o = opts();
+  for (const m of all.slice(-300)) {
+    if (v.filter && !(`${m.author.display} ${m.text}`.toLowerCase().includes(v.filter))) continue;
+    frag.append(renderMessage(m, o));
+  }
+  v.list.append(frag);
+  v.list.scrollTop = v.list.scrollHeight;
+  v.atBottom = true;
+  v.pending = 0;
+  v.pill.hidden = true;
+}
+
+const signedIn = (p: Platform) => (p === "twitch" ? !!accounts.twitch : p === "youtube" ? !!accounts.youtube : false);
+
+function splitTitle(sp: Split): string {
+  const names = sp.channels.map((c) => channelLabel(c).replace(/^@/, ""));
+  return new Set(names.map((n) => n.toLowerCase())).size === 1 ? names[0] : sp.channels.map(channelLabel).join(" + ");
+}
+
+function renderHeader(v: SplitView) {
+  const h = v.header;
+  h.replaceChildren();
+  const title = el("button", "split-title", splitTitle(v.split) || "empty");
+  title.title = "Edit the channels in this chat";
+  title.onclick = () => channelDialog({ mode: "edit", split: v.split });
+  h.append(title);
+  for (const c of v.split.channels) {
+    const st = statuses.get(channelKey(c));
+    const chip = el("span", "chip");
+    chip.append(el("span", `sq pi-${c.platform}`));
+    const label = !st || st.state === "connecting" ? "…" : st.state === "error" ? "!" : st.live === false ? "off" : st.viewers != null ? compact(st.viewers) : st.live ? "live" : "on";
+    chip.append(label);
+    chip.title = `${PLATFORMS[c.platform].label} · ${channelLabel(c)}${st?.detail ? ` · ${st.detail}` : ""}`;
+    if (st?.state === "error") chip.classList.add("err");
+    if (st?.live === false) chip.classList.add("dim");
+    h.append(chip);
+  }
+  h.append(el("span", "grow"));
+  const search = el("button", "icon-btn", "⌕");
+  search.title = "Search this chat (Ctrl+F)";
+  search.setAttribute("aria-label", "Search this chat");
+  search.onclick = () => toggleSearch(v);
+  const add = el("button", "icon-btn", "+");
+  add.title = "Open another chat beside this one";
+  add.setAttribute("aria-label", "Open a split");
+  add.onclick = () => channelDialog({ mode: "split" });
+  h.append(search, add);
+  if ((activeTab()?.splits.length ?? 0) > 1) {
+    const close = el("button", "icon-btn", "×");
+    close.title = "Close this chat";
+    close.setAttribute("aria-label", "Close split");
+    close.onclick = () => closeSplit(v.split);
+    h.append(close);
+  }
+}
+
+function compact(n: number) {
+  return n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + "k" : String(n);
+}
+
+function toggleSearch(v: SplitView, on?: boolean) {
+  const show = on ?? v.searchBox.hidden;
+  v.searchBox.hidden = !show;
+  if (show) v.searchBox.focus();
+  else if (v.filter) {
+    v.filter = "";
+    v.searchBox.value = "";
+    rebuild(v);
+  }
+}
+
+function renderChips(v: SplitView) {
+  v.chips.replaceChildren();
+  const multi = v.split.channels.length > 1;
+  if (v.reply) {
+    const r = v.reply;
+    const lab = el("span", "send-note");
+    lab.append("Replying to ", Object.assign(el("strong", "", r.author.display), {}), multi ? `, so this goes to ${PLATFORMS[r.platform].label} only ` : " ");
+    const cancel = el("button", "linkish", "cancel");
+    cancel.onclick = () => setReply(v, null);
+    lab.append(cancel);
+    v.chips.append(lab);
+  }
+  if (!multi && !v.reply) {
+    const c = v.split.channels[0];
+    if (c && !signedIn(c.platform)) {
+      const note = el("span", "send-note");
+      const a = el("button", "linkish", `Sign in to ${PLATFORMS[c.platform].label}`);
+      a.onclick = () => openSettings("accounts");
+      note.append("Reading without an account. ", a, " to chat.");
+      v.chips.append(note);
+    }
+    v.chips.hidden = !v.chips.childElementCount;
+    return;
+  }
+  if (multi) {
+    if (!v.reply) v.chips.append(el("span", "send-note", "Send to"));
+    const samePlatformTwice = new Set(v.split.channels.map((c) => c.platform)).size < v.split.channels.length;
+    for (const c of v.split.channels) {
+      const k = channelKey(c);
+      const can = signedIn(c.platform) && c.platform !== "kick";
+      const replyLocked = !!v.reply && v.reply.channel !== k;
+      const on = v.reply ? v.reply.channel === k : v.targets.has(k);
+      const b = el("button", `send-chip pc-${c.platform}${on && can ? " on" : ""}${!can ? " off" : ""}`);
+      b.textContent = PLATFORMS[c.platform].label + (samePlatformTwice ? ` ${channelLabel(c)}` : "") + (on && can ? " ✓" : "");
+      b.disabled = replyLocked;
+      if (!can) b.title = `Sign in to ${PLATFORMS[c.platform].label} to send here`;
+      b.onclick = () => {
+        if (!can) return openSettings("accounts");
+        v.targets.has(k) ? v.targets.delete(k) : v.targets.add(k);
+        renderChips(v);
+      };
+      v.chips.append(b);
+    }
+  }
+  v.chips.hidden = false;
+}
+
+function setReply(v: SplitView, m: ChatMessage | null) {
+  v.reply = m;
+  renderChips(v);
+  if (m) v.input.focus();
+}
+
+function makeView(sp: Split): SplitView {
+  const root = el("section", "split");
+  root.style.flexBasis = `${S.general.chatWidth}px`;
+  const header = el("div", "split-head");
+  const searchBox = el("input", "search");
+  searchBox.placeholder = "Search messages and names…";
+  searchBox.hidden = true;
+  const list = el("div", "list");
+  const pill = el("button", "pill");
+  pill.hidden = true;
+  const chips = el("div", "chips");
+  const replyBar = el("div", "reply-bar");
+  const box = el("div", "input-box");
+  const input = el("input", "chat-input");
+  input.placeholder = "Send a message…";
+  input.setAttribute("aria-label", "Message");
+  input.maxLength = 500;
+  const count = el("span", "count", "");
+  box.append(input, count);
+  const foot = el("div", "split-foot");
+  foot.append(chips, box);
+  root.append(header, searchBox, list, pill, foot);
+
+  const keys = new Set(sp.channels.map(channelKey));
+  const targets = new Set(S.general.sendToAllByDefault ? [...keys] : [...keys].slice(0, 1));
+  const v: SplitView = {
+    split: sp, root, list, header, pill, input, replyBar, chips, searchBox, keys,
+    atBottom: true, pending: 0, reply: null, targets, filter: "", history: [], histIdx: -1, comp: null,
+  };
+
+  list.addEventListener("scroll", () => {
+    v.atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+    if (v.atBottom) {
+      v.pending = 0;
+      pill.hidden = true;
+    }
+  });
+  pill.onclick = () => {
+    list.scrollTop = list.scrollHeight;
+  };
+  list.addEventListener("click", (e) => {
+    const t = e.target as HTMLElement;
+    const msgEl = t.closest(".msg") as HTMLElement | null;
+    if (!msgEl) return;
+    const m = byId.get(msgEl.dataset.id!);
+    if (!m) return;
+    if (t.classList.contains("name")) userCard(v, m);
+    else if (t.classList.contains("mention")) {
+      insertText(v, t.textContent + " ");
+    }
+  });
+  list.addEventListener("contextmenu", (e) => {
+    const msgEl = (e.target as HTMLElement).closest(".msg") as HTMLElement | null;
+    const m = msgEl && byId.get(msgEl.dataset.id!);
+    if (!m || m.kind === "system") return;
+    e.preventDefault();
+    messageMenu(v, m, e.clientX, e.clientY);
+  });
+  searchBox.addEventListener("input", () => {
+    v.filter = searchBox.value.trim().toLowerCase();
+    rebuild(v);
+  });
+  searchBox.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") toggleSearch(v, false);
+  });
+  input.addEventListener("focus", () => (focused = v));
+  input.addEventListener("input", () => {
+    count.textContent = input.value.length > 400 ? `${input.value.length}/500` : "";
+  });
+  input.addEventListener("keydown", (e) => onInputKey(v, e));
+  root.addEventListener("mousedown", () => (focused = v));
+
+  renderHeader(v);
+  renderChips(v);
+  rebuild(v);
+  return v;
+}
+
+function closeSplit(sp: Split) {
+  const t = activeTab();
+  if (!t) return;
+  t.splits = t.splits.filter((s) => s !== sp);
+  if (!t.splits.length) S.tabs = S.tabs.filter((x) => x !== t);
+  save();
+  syncChannels();
+  renderAll();
+}
+
+// ---------------------------------------------------------------- input, completion, commands
+
+function insertText(v: SplitView, s: string) {
+  const i = v.input;
+  const pos = i.selectionStart ?? i.value.length;
+  i.value = i.value.slice(0, pos) + s + i.value.slice(i.selectionEnd ?? pos);
+  i.focus();
+  i.selectionStart = i.selectionEnd = pos + s.length;
+}
+
+async function complete(v: SplitView, back: boolean) {
+  const i = v.input;
+  if (!v.comp) {
+    const pos = i.selectionStart ?? i.value.length;
+    const before = i.value.slice(0, pos);
+    const word = before.match(/(\S+)$/)?.[1];
+    if (!word) return;
+    let list: string[] = [];
+    if (word.startsWith(":") && word.length > 1) {
+      const names: string[] = [];
+      for (const k of v.keys) if (k.startsWith("twitch:")) {
+        if (!emoteCache.has(k)) emoteCache.set(k, await invoke<string[]>("emote_names", { channel: k }));
+        names.push(...emoteCache.get(k)!);
+      }
+      const p = word.slice(1).toLowerCase();
+      list = [...new Set(names)].filter((n) => n.toLowerCase().startsWith(p));
+    } else {
+      const at = word.startsWith("@");
+      const p = word.replace(/^@/, "").toLowerCase();
+      const names: string[] = [];
+      for (const k of v.keys) names.push(...[...(chatters.get(k)?.values() ?? [])].reverse());
+      list = [...new Set(names)].filter((n) => n.toLowerCase().startsWith(p)).map((n) => (at ? "@" : "") + n);
+    }
+    if (!list.length) return;
+    v.comp = { start: pos - word.length, end: pos, list, idx: back ? list.length - 1 : 0 };
+  } else {
+    const n = v.comp.list.length;
+    v.comp.idx = (v.comp.idx + (back ? -1 : 1) + n) % n;
+  }
+  const c = v.comp;
+  const word = c.list[c.idx] + " ";
+  i.value = i.value.slice(0, c.start) + word + i.value.slice(c.end);
+  c.end = c.start + word.length;
+  i.selectionStart = i.selectionEnd = c.end;
+}
+
+function onInputKey(v: SplitView, e: KeyboardEvent) {
+  if (e.key === "Tab") {
+    e.preventDefault();
+    complete(v, e.shiftKey);
+    return;
+  }
+  v.comp = null;
+  if (e.key === "Enter") {
+    e.preventDefault();
+    send(v);
+  } else if (e.key === "Escape") {
+    if (v.reply) setReply(v, null);
+  } else if (e.key === "ArrowUp" && v.history.length) {
+    e.preventDefault();
+    v.histIdx = Math.min(v.history.length - 1, v.histIdx + 1);
+    v.input.value = v.history[v.history.length - 1 - v.histIdx];
+  } else if (e.key === "ArrowDown" && v.histIdx >= 0) {
+    e.preventDefault();
+    v.histIdx--;
+    v.input.value = v.histIdx < 0 ? "" : v.history[v.history.length - 1 - v.histIdx];
+  }
+}
+
+function findUser(channel: string, name: string): ChatMessage | undefined {
+  const n = name.replace(/^@/, "").toLowerCase();
+  const b = buffers.get(channel) ?? [];
+  for (let i = b.length - 1; i >= 0; i--) {
+    const a = b[i].author;
+    if (a.login.toLowerCase() === n || a.display.toLowerCase() === n) return b[i];
+  }
+}
+
+const COMMANDS: Record<string, string> = { ban: "ban", unban: "unban", timeout: "timeout", mod: "mod", unmod: "unmod", vip: "vip", unvip: "unvip" };
+
+function sendTargets(v: SplitView): string[] {
+  if (v.reply) return [v.reply.channel];
+  const all = v.split.channels.filter((c) => signedIn(c.platform)).map(channelKey);
+  return v.split.channels.length === 1 ? all : all.filter((k) => v.targets.has(k));
+}
+
+async function send(v: SplitView) {
+  const text = v.input.value.trim();
+  if (!text) return;
+  const targets = sendTargets(v);
+  if (text.startsWith("/")) {
+    const [cmd, who, arg] = text.slice(1).split(/\s+/);
+    if (cmd === "clear") {
+      v.list.replaceChildren();
+      v.input.value = "";
+      return;
+    }
+    const action = COMMANDS[cmd?.toLowerCase()];
+    if (!action) return localNote(v, `Unknown command /${cmd}. Try /ban, /unban, /timeout, /mod, /unmod, /vip, /unvip or /clear.`);
+    if (!who) return localNote(v, `Usage: /${cmd} <name>${cmd === "timeout" ? " [seconds]" : ""}`);
+    v.input.value = "";
+    for (const k of targets.length ? targets : [...v.keys]) {
+      const m = findUser(k, who);
+      if (!m) {
+        localNote(v, `${who} hasn't chatted in ${k.replace(":", " ")} recently, so Chat+ can't find them.`);
+        continue;
+      }
+      invoke("mod_action", { channel: k, action, userId: m.author.id, messageId: null, messageText: null, seconds: arg ? Number(arg) : null })
+        .then(() => localNote(v, `Done: /${cmd} ${m.author.display} (${PLATFORMS[m.platform].label})`, false))
+        .catch((e) => localNote(v, String(e)));
+    }
+    return;
+  }
+  if (!targets.length) {
+    return localNote(v, "You're not signed in to any platform in this chat. Open Settings → Accounts to sign in.");
+  }
+  const reply = v.reply;
+  v.history.push(text);
+  v.histIdx = -1;
+  v.input.value = "";
+  setReply(v, null);
+  await Promise.all(
+    targets.map((channel) =>
+      invoke("send_message", {
+        channel,
+        text,
+        replyTo: reply && reply.platform === "twitch" ? reply.id : null,
+        replyAuthor: reply ? reply.author.display : null,
+      }).catch((e) => localNote(v, `${PLATFORMS[channel.split(":")[0] as Platform].label}: ${e}`)),
+    ),
+  );
+}
+
+// ---------------------------------------------------------------- menus, user card, pinning
+
+function closePopups() {
+  document.querySelectorAll(".popup, .backdrop").forEach((n) => n.remove());
+}
+
+function popupAt(node: HTMLElement, x: number, y: number) {
+  closePopups();
+  const back = el("div", "backdrop clear");
+  back.onclick = closePopups;
+  back.oncontextmenu = (e) => {
+    e.preventDefault();
+    closePopups();
+  };
+  node.classList.add("popup");
+  document.body.append(back, node);
+  const r = node.getBoundingClientRect();
+  node.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
+  node.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
+}
+
+const canModerate = (m: ChatMessage) => signedIn(m.platform);
+
+function messageMenu(v: SplitView, m: ChatMessage, x: number, y: number) {
+  const menu = el("div", "menu");
+  const item = (label: string, fn: () => void, danger = false) => {
+    const b = el("button", danger ? "danger" : "", label);
+    b.onclick = () => {
+      closePopups();
+      fn();
+    };
+    menu.append(b);
+  };
+  item("Reply", () => setReply(v, m));
+  item(`Copy message`, () => navigator.clipboard.writeText(m.text));
+  if (pinned?.id === m.id) item("Remove from stream", () => pin(null));
+  else item("Show on stream", () => pin(m));
+  item("Open user card", () => userCard(v, m));
+  if (canModerate(m) && !m.deleted) item("Delete message", () => modAction(v, m, "delete"), true);
+  popupAt(menu, x, y);
+}
+
+function pin(m: ChatMessage | null) {
+  invoke("pin_message", { msg: m });
+}
+
+function modAction(v: SplitView, m: ChatMessage, action: string, seconds?: number) {
+  invoke("mod_action", { channel: m.channel, action, userId: m.author.id, messageId: m.id, messageText: m.text, seconds: seconds ?? null })
+    .catch((e) => localNote(v, String(e)));
+}
+
+async function userCard(v: SplitView, m: ChatMessage) {
+  closePopups();
+  const back = el("div", "backdrop");
+  back.onclick = closePopups;
+  const card = el("div", "popup card");
+  const head = el("div", "card-head");
+  const avatar = el("div", "avatar");
+  const info = el("div", "card-info");
+  const nameRow = el("div", "card-name");
+  nameRow.append(platformIcon(m.platform));
+  const nm = el("strong", "", m.author.display);
+  nm.style.color = renderMessage(m, opts()).querySelector<HTMLElement>(".name")?.style.color ?? "";
+  nameRow.append(nm);
+  const meta = el("div", "muted", m.platform === "youtube" ? "YouTube channel" : "");
+  info.append(nameRow, meta);
+  const close = el("button", "icon-btn", "×");
+  close.setAttribute("aria-label", "Close");
+  close.onclick = closePopups;
+  head.append(avatar, info, close);
+  card.append(head);
+
+  if (m.platform === "twitch" && accounts.twitch) {
+    invoke<{ createdAt?: string; avatar?: string }>("user_info", { channel: m.channel, userId: m.author.id })
+      .then((u) => {
+        if (u.avatar) avatar.style.backgroundImage = `url(${u.avatar})`;
+        if (u.createdAt) meta.textContent = `Account created ${new Date(u.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`;
+      })
+      .catch(() => {});
+  }
+
+  if (canModerate(m)) {
+    const grid = el("div", "mod-grid");
+    const b = (label: string, fn: () => void, cls = "") => {
+      const x = el("button", cls, label);
+      x.onclick = fn;
+      grid.append(x);
+    };
+    b("Delete", () => modAction(v, m, "delete"));
+    for (const [l, s] of [["1m", 60], ["10m", 600], ["1h", 3600], ["1d", 86400]] as const) b(l, () => modAction(v, m, "timeout", s));
+    b("Ban", () => modAction(v, m, "ban"), "danger");
+    if (m.platform === "twitch") {
+      b("Unban", () => modAction(v, m, "unban"));
+      b("Mod", () => modAction(v, m, "mod"));
+      b("VIP", () => modAction(v, m, "vip"));
+    } else b("Mod", () => modAction(v, m, "mod"));
+    card.append(grid);
+  }
+
+  const actions = el("div", "card-actions");
+  const a = (label: string, fn: () => void, cls = "") => {
+    const x = el("button", cls, label);
+    x.onclick = () => {
+      closePopups();
+      fn();
+    };
+    actions.append(x);
+  };
+  a("Reply", () => setReply(v, m));
+  a("Mention", () => insertText(v, `@${m.author.display.replace(/^@/, "")} `));
+  a("Ignore", () => {
+    S.highlights.ignoredUsers = [S.highlights.ignoredUsers, m.author.login].filter(Boolean).join("\n");
+    save();
+  });
+  a(pinned?.id === m.id ? "Remove from stream" : "Show on stream", () => pin(pinned?.id === m.id ? null : m), "accent");
+  card.append(actions);
+
+  card.append(el("div", "muted section", "Recent messages in this channel"));
+  const recent = el("div", "recent");
+  const mine = (buffers.get(m.channel) ?? []).filter((x) => x.author.id === m.author.id).slice(-20);
+  for (const x of mine) {
+    const row = el("div", "recent-row");
+    row.append(el("span", "ts", time(x.ts)), " ", x.text);
+    if (x.deleted) row.classList.add("deleted");
+    recent.append(row);
+  }
+  card.append(recent);
+  document.body.append(back, card);
+  recent.scrollTop = recent.scrollHeight;
+}
+
+// ---------------------------------------------------------------- channel dialog (new tab / split / edit)
+
+function channelDialog(o: { mode: "tab" | "split" | "edit"; split?: Split }) {
+  closePopups();
+  const back = el("div", "backdrop");
+  const dlg = el("div", "popup dialog");
+  const titles = { tab: "New tab", split: "Open a chat beside this one", edit: "Channels in this chat" };
+  dlg.append(el("h2", "", titles[o.mode]));
+  const chans: ChannelRef[] = o.split ? o.split.channels.map((c) => ({ ...c })) : [];
+
+  let nameInput: HTMLInputElement | null = null;
+  if (o.mode === "tab") {
+    const l = el("label", "field");
+    l.append(el("span", "", "Tab name"));
+    nameInput = el("input");
+    nameInput.placeholder = "My stream";
+    l.append(nameInput);
+    dlg.append(l);
+  }
+  const listEl = el("div", "chan-list");
+  const modeBox = el("fieldset", "mode");
+  const drawList = () => {
+    listEl.replaceChildren();
+    if (!chans.length) listEl.append(el("div", "muted", "Add at least one channel. Add your Twitch and your YouTube to read both in one feed."));
+    chans.forEach((c, i) => {
+      const row = el("div", "chan-row");
+      const label = el("div", "chan-name");
+      label.append(el("strong", "", channelLabel(c)));
+      if (c.platform === "youtube" && !c.name.startsWith("v:")) label.append(el("span", "muted", "Joins each new live stream by itself"));
+      const rm = el("button", "icon-btn", "×");
+      rm.setAttribute("aria-label", "Remove channel");
+      rm.onclick = () => {
+        chans.splice(i, 1);
+        drawList();
+      };
+      row.append(platformIcon(c.platform), label, rm);
+      listEl.append(row);
+    });
+    modeBox.hidden = o.mode !== "tab" || chans.length < 2;
+  };
+
+  const addRow = el("div", "add-row");
+  const sel = el("select");
+  for (const p of ["twitch", "youtube"] as Platform[]) sel.append(Object.assign(el("option", "", PLATFORMS[p].label), { value: p }));
+  const inp = el("input");
+  inp.placeholder = "Channel name, @handle or URL";
+  const addBtn = el("button", "", "Add");
+  const err = el("div", "error-text");
+  const add = () => {
+    const c = parseChannel(sel.value as Platform, inp.value);
+    if (!c) {
+      err.textContent = "That doesn't look like a channel name.";
+      return;
+    }
+    err.textContent = "";
+    if (!chans.some((x) => channelKey(x) === channelKey(c))) chans.push(c);
+    inp.value = "";
+    drawList();
+    inp.focus();
+  };
+  addBtn.onclick = add;
+  inp.onkeydown = (e) => {
+    if (e.key === "Enter") add();
+  };
+  addRow.append(sel, inp, addBtn);
+
+  modeBox.append(el("legend", "", "Show as"));
+  const radio = (val: string, label: string, sub: string, checked: boolean) => {
+    const l = el("label", "radio");
+    const r = el("input");
+    r.type = "radio";
+    r.name = "mode";
+    r.value = val;
+    r.checked = checked;
+    const t = el("span");
+    t.append(el("strong", "", label), el("br"), el("span", "muted", sub));
+    l.append(r, t);
+    modeBox.append(l);
+  };
+  radio("combined", "One combined feed", "All channels merged, each message marked with its platform", true);
+  radio("splits", "Side by side", "One chat per channel; the window widens for each", false);
+
+  const btns = el("div", "dialog-btns");
+  const cancel = el("button", "", "Cancel");
+  cancel.onclick = closePopups;
+  const ok = el("button", "primary", o.mode === "edit" ? "Save" : o.mode === "tab" ? "Create tab" : "Open");
+  ok.onclick = () => {
+    if (inp.value.trim()) add();
+    if (!chans.length) {
+      err.textContent = "Add a channel first.";
+      return;
+    }
+    if (o.mode === "edit" && o.split) {
+      o.split.channels = chans;
+    } else if (o.mode === "split") {
+      const t = activeTab();
+      if (t) t.splits.push({ id: uid(), channels: chans });
+    } else {
+      const combined = (modeBox.querySelector<HTMLInputElement>("input:checked")?.value ?? "combined") === "combined";
+      const name = nameInput?.value.trim() || (combined && chans.length > 1 ? "Combined" : channelLabel(chans[0]));
+      const tab: Tab = { id: uid(), name, splits: combined ? [{ id: uid(), channels: chans }] : chans.map((c) => ({ id: uid(), channels: [c] })) };
+      S.tabs.push(tab);
+      S.activeTab = tab.id;
+      if (!S.overlays.length) S.overlays.push(defaultOverlay(tab.id));
+    }
+    closePopups();
+    save();
+    syncChannels();
+    renderAll();
+  };
+  btns.append(cancel, ok);
+  dlg.append(listEl, addRow, err, modeBox, btns);
+  drawList();
+  back.onclick = closePopups;
+  document.body.append(back, dlg);
+  (nameInput ?? inp).focus();
+}
+
+// ---------------------------------------------------------------- tabs, status bar, layout
+
+let tabBar: HTMLElement, splitsEl: HTMLElement, statusBar: HTMLElement;
+
+function renderTabs() {
+  tabBar.replaceChildren();
+  const active = activeTab();
+  for (const t of S.tabs) {
+    const b = el("button", `tab${t.id === active?.id ? " active" : ""}`);
+    const platforms = [...new Set(t.splits.flatMap((s) => s.channels.map((c) => c.platform)))];
+    const icons = el("span", "tab-icons");
+    for (const p of platforms) icons.append(platformIcon(p));
+    b.append(icons, el("span", "tab-name", t.name));
+    const live = t.splits.some((s) => s.channels.some((c) => statuses.get(channelKey(c))?.live));
+    if (live) b.append(Object.assign(el("span", "live-dot"), { title: "Live" }));
+    const n = unread.get(t.id);
+    if (n && t.id !== active?.id) b.append(el("span", "unread", n > 99 ? "99+" : String(n)));
+    b.onclick = () => switchTab(t.id);
+    b.onauxclick = (e) => {
+      if (e.button === 1) closeTab(t);
+    };
+    b.ondblclick = () => renameTab(t);
+    b.oncontextmenu = (e) => {
+      e.preventDefault();
+      const menu = el("div", "menu");
+      const r = el("button", "", "Rename");
+      r.onclick = () => (closePopups(), renameTab(t));
+      const c = el("button", "danger", "Close tab");
+      c.onclick = () => (closePopups(), closeTab(t));
+      menu.append(r, c);
+      popupAt(menu, e.clientX, e.clientY);
+    };
+    tabBar.append(b);
+  }
+  const add = el("button", "tab add", "+");
+  add.title = "New tab (Ctrl+T)";
+  add.setAttribute("aria-label", "New tab");
+  add.onclick = () => channelDialog({ mode: "tab" });
+  const gear = el("button", "tab gear", "⚙");
+  gear.title = "Settings";
+  gear.setAttribute("aria-label", "Settings");
+  gear.onclick = () => openSettings();
+  tabBar.append(add, el("span", "grow"), gear);
+}
+
+function renameTab(t: Tab) {
+  const name = window.prompt("Tab name", t.name);
+  if (name?.trim()) {
+    t.name = name.trim();
+    save();
+    renderTabs();
+  }
+}
+
+function closeTab(t: Tab) {
+  S.tabs = S.tabs.filter((x) => x !== t);
+  if (S.activeTab === t.id) S.activeTab = S.tabs[0]?.id ?? "";
+  save();
+  syncChannels();
+  renderAll();
+}
+
+function switchTab(id: string) {
+  if (S.activeTab === id) return;
+  S.activeTab = id;
+  unread.delete(id);
+  save();
+  renderAll();
+}
+
+function renderStatusBar() {
+  statusBar.replaceChildren();
+  const joined = new Set<string>();
+  for (const t of S.tabs) for (const sp of t.splits) for (const c of sp.channels) joined.add(channelKey(c));
+  const byPlatform = new Map<Platform, Status[]>();
+  for (const k of joined) {
+    const p = k.split(":")[0] as Platform;
+    const s = statuses.get(k);
+    if (!byPlatform.has(p)) byPlatform.set(p, []);
+    if (s) byPlatform.get(p)!.push(s);
+  }
+  for (const [p, list] of byPlatform) {
+    const bad = list.find((s) => s.state === "error");
+    const ok = list.some((s) => s.state === "connected");
+    const s = el("span", "st");
+    const dot = el("span", `dot ${bad ? "red" : ok ? "green" : "grey"}`);
+    s.append(dot, PLATFORMS[p].label);
+    s.title = bad?.detail ?? (ok ? "Connected" : list.find((x) => x.detail)?.detail ?? "Connecting…");
+    statusBar.append(s);
+  }
+  statusBar.append(el("span", "grow"));
+  if (pinned) {
+    const p = el("button", "linkish", "Unpin");
+    p.title = `${pinned.author.display}: ${pinned.text}`;
+    p.onclick = () => pin(null);
+    const s = el("span", "st");
+    s.append("On stream · ", p);
+    statusBar.append(s);
+  }
+  const o = el("span", "st");
+  o.append(el("span", `dot ${overlayClients ? "green" : "grey"}`), `Overlay ${overlayClients}`);
+  o.title = overlayClients ? `${overlayClients} OBS source(s) connected` : "No OBS sources connected";
+  statusBar.append(o);
+}
+
+function renderAll() {
+  document.documentElement.style.setProperty("--fs", `${S.general.fontSize}px`);
+  renderTabs();
+  splitsEl.replaceChildren();
+  views = [];
+  const t = activeTab();
+  if (!t) {
+    const empty = el("div", "empty");
+    empty.append(el("h2", "", "Welcome to Chat+"), el("p", "muted", "Add your Twitch and YouTube channels to read both chats in one feed."));
+    const b = el("button", "primary", "Add your stream");
+    b.onclick = () => channelDialog({ mode: "tab" });
+    empty.append(b);
+    splitsEl.append(empty);
+  } else {
+    for (const sp of t.splits) {
+      const v = makeView(sp);
+      views.push(v);
+      splitsEl.append(v.root);
+    }
+    focused = views[0] ?? null;
+  }
+  renderStatusBar();
+  fitWindow();
+}
+
+let lastFit = 0;
+async function fitWindow() {
+  const w = getCurrentWindow();
+  try {
+    if (await w.isMaximized()) return;
+    const n = Math.max(1, activeTab()?.splits.length ?? 1);
+    if (n === lastFit && S.general.chatWidth === lastWidth) return;
+    lastFit = n;
+    lastWidth = S.general.chatWidth;
+    const width = n * S.general.chatWidth + (n - 1);
+    const sf = await w.scaleFactor();
+    const size = (await w.innerSize()).toLogical(sf);
+    if (Math.abs(size.width - width) < 2) return;
+    await w.setSize(new LogicalSize(width, size.height));
+    const mon = await currentMonitor();
+    if (!mon) return;
+    const pos = (await w.outerPosition()).toLogical(sf);
+    const outer = (await w.outerSize()).toLogical(sf);
+    const left = mon.position.x / mon.scaleFactor;
+    const right = left + mon.size.width / mon.scaleFactor;
+    if (pos.x + outer.width > right) await w.setPosition(new LogicalPosition(Math.max(left, right - outer.width), pos.y));
+  } catch (e) {
+    console.error(e);
+  }
+}
+let lastWidth = 0;
+
+export async function openSettings(page?: string) {
+  const existing = await WebviewWindow.getByLabel("settings");
+  if (existing) {
+    await existing.setFocus();
+    if (page) emit("settings-page", page);
+    return;
+  }
+  new WebviewWindow("settings", {
+    url: `index.html#settings${page ? "/" + page : ""}`,
+    title: "Chat+ Settings",
+    width: 980,
+    height: 780,
+    minWidth: 640,
+    minHeight: 480,
+  });
+}
+
+function onKey(e: KeyboardEvent) {
+  if (!e.ctrlKey) {
+    if (e.key === "Escape") closePopups();
+    return;
+  }
+  const k = e.key.toLowerCase();
+  if (k === "t") {
+    e.preventDefault();
+    channelDialog({ mode: "tab" });
+  } else if (k === "w") {
+    e.preventDefault();
+    const t = activeTab();
+    if (!t) return;
+    if (t.splits.length > 1 && focused) closeSplit(focused.split);
+    else closeTab(t);
+  } else if (k === "f") {
+    e.preventDefault();
+    if (focused) toggleSearch(focused, true);
+  } else if (e.key === "Tab" && S.tabs.length > 1) {
+    e.preventDefault();
+    const i = S.tabs.findIndex((t) => t.id === activeTab()?.id);
+    const n = S.tabs.length;
+    switchTab(S.tabs[(i + (e.shiftKey ? -1 : 1) + n) % n].id);
+  } else if (k === ",") {
+    e.preventDefault();
+    openSettings();
+  }
+}
+
+export async function startApp() {
+  S = withDefaults(await invoke("get_settings"));
+  accounts = await invoke("get_accounts");
+  const info = await invoke<{ clients: number; pinned: ChatMessage | null }>("overlay_info");
+  overlayClients = info.clients;
+  pinned = info.pinned;
+
+  tabBar = el("nav", "tabs");
+  splitsEl = el("main", "splits");
+  statusBar = el("footer", "status");
+  app.append(tabBar, splitsEl, statusBar);
+  renderAll();
+  syncChannels();
+
+  await listen<ChatEvent>("chat", (e) => onEvent(e.payload));
+  await listen<Settings>("settings-changed", (e) => {
+    const next = withDefaults(e.payload);
+    const pick = (s: Settings) => JSON.stringify([s.tabs, s.activeTab, s.general, s.highlights]);
+    const changed = pick(next) !== pick(S);
+    S = next;
+    if (changed) {
+      syncChannels();
+      renderAll();
+    }
+  });
+  await listen("accounts-changed", async () => {
+    accounts = await invoke("get_accounts");
+    for (const v of views) {
+      if (S.general.sendToAllByDefault) v.targets = new Set(v.keys);
+      renderChips(v);
+    }
+  });
+  await listen<number>("overlay-clients", (e) => {
+    overlayClients = e.payload;
+    renderStatusBar();
+  });
+  await listen<ChatMessage | null>("pinned", (e) => {
+    pinned = e.payload;
+    renderStatusBar();
+  });
+  document.addEventListener("keydown", onKey);
+}

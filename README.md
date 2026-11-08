@@ -1,0 +1,73 @@
+# Chat+
+
+Twitch and YouTube chat in one window, with a built-in OBS overlay.
+
+Chat+ is a desktop chat client for streamers. It works like Chatterino (tabs, splits, user cards, quick moderation) and adds:
+
+- YouTube chat next to Twitch, read without an account and without using API quota.
+- Combined feeds: one tab can merge your Twitch and YouTube chat into a single stream, with each message marked with its platform.
+- An OBS overlay: add one URL as a Browser Source and your combined chat shows on stream. Background, font, size, icons, fading, filters and more are set in Settings → Overlay, with a live preview.
+
+## Credits
+
+Chat+ is inspired by [Chatterino](https://chatterino.com), the Twitch chat client it's modelled on. The tabs, splits, user cards and keyboard habits all come from there. Chat+ isn't affiliated with the Chatterino team.
+
+Emotes come from [7TV](https://7tv.app), [BetterTTV](https://betterttv.com) and [FrankerFaceZ](https://www.frankerfacez.com). Twitch chat history on join comes from [recent-messages](https://recent-messages.robotty.de).
+
+## Features
+
+- Tabs and splits. Each chat is 340 px wide, like Twitch's own chat, and opening a split widens the window by one chat.
+- Reading any Twitch or YouTube channel needs no sign-in. A YouTube channel is followed by its @handle, so Chat+ joins each new live stream by itself.
+- Sending to Twitch and YouTube, or both at once from a combined tab with "Send to" chips. A reply only goes to the platform of the message you're replying to.
+- Moderation:
+  - Delete, timeout (1m/10m/1h/1d), ban, unban, mod and VIP from the user card or the right-click menu.
+  - `/ban`, `/unban`, `/timeout`, `/mod`, `/unmod`, `/vip` and `/unvip` commands.
+- Highlights for your name and custom words, plus first-time chatter highlights, ignored users and ignored phrases.
+- 7TV, BTTV and FFZ emotes, Twitch badges (once signed in), YouTube member badges and custom emoji.
+- Super Chats, bits, subs, memberships and raids shown as highlighted cards.
+- Tab completion for names and `:emotes`, Up/Down message history, and Ctrl+F search per chat.
+- "Show on stream": right-click a message to pin it big on the overlay.
+- Chat logs saved per channel per day.
+
+## Signing in (only needed to send or moderate)
+
+Logins are stored in Windows Credential Manager, not in the settings file.
+
+**Twitch:** register an app at [dev.twitch.tv/console/apps](https://dev.twitch.tv/console/apps):
+- OAuth Redirect URL `http://localhost`
+- Category Chat Bot
+- Client Type **Public**
+
+Paste the Client ID in Settings → Accounts and click Sign in.
+
+**YouTube:** in [Google Cloud Console](https://console.cloud.google.com/):
+1. Create a project and enable **YouTube Data API v3**.
+2. Configure the OAuth consent screen as External, and add your Google account as a test user.
+3. Create an OAuth client ID of type **Desktop app**.
+
+Paste the ID and secret in Settings → Accounts and click Sign in. Each sent message uses 50 of the 10,000 daily API units, so about 200 messages a day. Reading uses none.
+
+## OBS overlay
+
+Settings → Overlay → Copy URL (for example `http://127.0.0.1:8787/overlay/main-stream`). In OBS, add a Browser Source with that URL. You can have several overlay profiles, for example one per scene layout.
+
+## Building
+
+Needs Node, Rust (the `stable-x86_64-pc-windows-gnullvm` toolchain) and llvm-mingw. See `.cargo/config.toml`.
+
+```
+npm install
+npm run tauri dev     # run in development
+npm run tauri build   # installer in src-tauri/target/release/bundle/nsis
+```
+
+`npm run tauri` goes through `scripts/tauri.mjs`, which puts llvm-mingw on PATH for the icon resource compiler.
+
+## How it works
+
+- `src-tauri/src/twitch.rs`: anonymous IRC for reading; Helix API and device-code login for sending and moderation.
+- `src-tauri/src/youtube.rs`: reads chat through the endpoint youtube.com's own chat popout uses; sends and moderates through the Data API.
+- `src-tauri/src/emotes.rs`: 7TV/BTTV/FFZ emotes and Twitch badges, and splitting text into emotes, mentions and links.
+- `src-tauri/src/overlay.rs`: a local web server for the overlay page and a WebSocket that streams chat to it.
+- `src/render.ts`: draws a chat message. The app and the overlay share it, so they look alike.
+- `src/app.ts`, `src/settings.ts`, `src/overlay.ts`: the main window, the settings window and the overlay page.

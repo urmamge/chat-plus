@@ -1,0 +1,307 @@
+mod emotes;
+mod model;
+mod overlay;
+mod secrets;
+mod twitch;
+mod youtube;
+
+use model::{ChatEvent, ChatMessage};
+use parking_lot::{Mutex, RwLock};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicUsize;
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
+use tokio::sync::broadcast;
+
+pub struct AppState {
+    pub app: AppHandle,
+    pub http: reqwest::Client,
+    pub tx: broadcast::Sender<ChatEvent>,
+    /// Overlay-only messages (settings changes, pinned message)
+    pub overlay_tx: broadcast::Sender<Value>,
+    pub emotes: emotes::Emotes,
+    pub settings: RwLock<Value>,
+    pub twitch: twitch::Twitch,
+    pub youtube: youtube::YouTube,
+    pub joined: Mutex<HashSet<String>>,
+    yt_tasks: Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>,
+    pub overlay_clients: AtomicUsize,
+    pub overlay_port: Mutex<Option<u16>>,
+    pub overlay_error: Mutex<Option<String>>,
+    pinned: Mutex<Value>,
+    config_dir: PathBuf,
+    logs_dir: PathBuf,
+}
+
+impl AppState {
+    pub fn emit(&self, ev: ChatEvent) {
+        let _ = self.tx.send(ev);
+    }
+    fn settings_path(&self) -> PathBuf {
+        self.config_dir.join("settings.json")
+    }
+}
+
+type St<'a> = State<'a, Arc<AppState>>;
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+// ---------------------------------------------------------------- commands
+
+#[tauri::command]
+fn get_settings(st: St) -> Value {
+    st.settings.read().clone()
+}
+
+#[tauri::command]
+fn save_settings(st: St, settings: Value) -> Result<(), String> {
+    std::fs::create_dir_all(&st.config_dir).map_err(err)?;
+    let tmp = st.settings_path().with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&settings).map_err(err)?).map_err(err)?;
+    std::fs::rename(&tmp, st.settings_path()).map_err(err)?;
+    *st.settings.write() = settings.clone();
+    let _ = st.overlay_tx.send(json!({ "type": "settings", "settings": settings }));
+    let _ = st.app.emit("settings-changed", settings);
+    Ok(())
+}
+
+/// Makes the set of open channels match `keys` (e.g. "twitch:urmamge", "youtube:@urmamge").
+#[tauri::command]
+fn sync_channels(st: St, keys: Vec<String>) {
+    let want: HashSet<String> = keys.into_iter().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect();
+    let mut joined = st.joined.lock();
+    for k in joined.difference(&want).cloned().collect::<Vec<_>>() {
+        if let Some(c) = k.strip_prefix("twitch:") {
+            let _ = st.twitch.irc.send(twitch::IrcCmd::Part(c.to_string()));
+        } else if let Some(h) = st.yt_tasks.lock().remove(&k) {
+            h.abort();
+            st.youtube.live.write().remove(&k);
+        }
+        joined.remove(&k);
+    }
+    for k in want {
+        if joined.contains(&k) {
+            continue;
+        }
+        if let Some(c) = k.strip_prefix("twitch:") {
+            let _ = st.twitch.irc.send(twitch::IrcCmd::Join(c.to_lowercase()));
+        } else if let Some(t) = k.strip_prefix("youtube:") {
+            let h = tauri::async_runtime::spawn(youtube::watch(st.inner().clone(), k.clone(), t.to_string()));
+            st.yt_tasks.lock().insert(k.clone(), h);
+        } else {
+            continue;
+        }
+        joined.insert(k);
+    }
+}
+
+#[tauri::command]
+async fn get_accounts(st: St<'_>) -> Result<Value, String> {
+    let t = st.twitch.auth.lock().await.as_ref().map(|a| a.login.clone());
+    let y = st.youtube.auth.lock().await.as_ref().map(|a| a.name.clone());
+    Ok(json!({ "twitch": t, "youtube": y }))
+}
+
+#[tauri::command]
+async fn twitch_login(st: St<'_>, client_id: String) -> Result<Value, String> {
+    let out = twitch::login_start(st.inner().clone(), client_id.trim().to_string()).await.map_err(err)?;
+    if let Some(uri) = out["uri"].as_str() {
+        let _ = st.app.opener().open_url(uri, None::<&str>);
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+async fn youtube_login(st: St<'_>) -> Result<(), String> {
+    let r = youtube::login(st.inner().clone()).await.map_err(err);
+    let _ = st.app.emit("accounts-changed", ());
+    r
+}
+
+#[tauri::command]
+async fn logout(st: St<'_>, platform: String) -> Result<(), String> {
+    match platform.as_str() {
+        "twitch" => *st.twitch.auth.lock().await = None,
+        "youtube" => *st.youtube.auth.lock().await = None,
+        _ => return Err("unknown platform".into()),
+    }
+    secrets::delete(&platform);
+    let _ = st.app.emit("accounts-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+async fn send_message(st: St<'_>, channel: String, text: String, reply_to: Option<String>, reply_author: Option<String>) -> Result<(), String> {
+    let (platform, name) = channel.split_once(':').ok_or("bad channel")?;
+    match platform {
+        "twitch" => twitch::send(&st, name, &text, reply_to).await.map_err(err),
+        "youtube" => {
+            // YouTube has no threaded replies; mention the person instead.
+            let text = match reply_author {
+                Some(a) if !text.starts_with('@') => format!("@{} {text}", a.trim_start_matches('@')),
+                _ => text,
+            };
+            youtube::send(&st, &channel, &text).await.map_err(err)
+        }
+        _ => Err(format!("Sending to {platform} isn't supported yet")),
+    }
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn mod_action(st: St<'_>, channel: String, action: String, user_id: String, message_id: Option<String>, message_text: Option<String>, seconds: Option<u64>) -> Result<(), String> {
+    let (platform, name) = channel.split_once(':').ok_or("bad channel")?;
+    match platform {
+        "twitch" => twitch::moderate(&st, name, &action, &user_id, message_id.as_deref(), seconds).await.map_err(err),
+        "youtube" => youtube::moderate(&st, &channel, &action, &user_id, message_text.as_deref(), seconds).await.map_err(err),
+        _ => Err(format!("{platform} isn't supported yet")),
+    }
+}
+
+#[tauri::command]
+async fn user_info(st: St<'_>, channel: String, user_id: String) -> Result<Value, String> {
+    if channel.starts_with("twitch:") {
+        twitch::user_info(&st, &user_id).await.map_err(err)
+    } else {
+        Ok(json!({}))
+    }
+}
+
+#[tauri::command]
+fn emote_names(st: St, channel: String) -> Vec<String> {
+    match channel.strip_prefix("twitch:") {
+        Some(c) => {
+            let room = st.twitch.rooms.read().get(c).cloned();
+            st.emotes.names(room.as_deref())
+        }
+        None => vec![],
+    }
+}
+
+#[tauri::command]
+fn pin_message(st: St, msg: Value) {
+    *st.pinned.lock() = msg.clone();
+    let _ = st.overlay_tx.send(json!({ "type": "pin", "msg": msg }));
+    let _ = st.app.emit("pinned", msg);
+}
+
+#[tauri::command]
+fn overlay_info(st: St) -> Value {
+    json!({
+        "port": *st.overlay_port.lock(),
+        "error": *st.overlay_error.lock(),
+        "clients": st.overlay_clients.load(std::sync::atomic::Ordering::SeqCst),
+        "pinned": *st.pinned.lock(),
+    })
+}
+
+#[tauri::command]
+fn open_logs(st: St) {
+    let _ = std::fs::create_dir_all(&st.logs_dir);
+    let _ = st.app.opener().open_path(st.logs_dir.to_string_lossy(), None::<&str>);
+}
+
+// ---------------------------------------------------------------- background tasks
+
+/// Forwards chat events to the windows and writes chat logs.
+async fn fanout(st: Arc<AppState>) {
+    let mut rx = st.tx.subscribe();
+    let mut files: HashMap<String, (String, std::fs::File)> = HashMap::new();
+    loop {
+        let ev = match rx.recv().await {
+            Ok(ev) => ev,
+            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(_) => return,
+        };
+        let _ = st.app.emit("chat", &ev);
+        let ChatEvent::Message { msg } = &ev else { continue };
+        if msg.history || st.settings.read()["general"]["logging"].as_bool() != Some(true) {
+            continue;
+        }
+        log_line(&st, &mut files, msg);
+    }
+}
+
+fn log_line(st: &AppState, files: &mut HashMap<String, (String, std::fs::File)>, m: &ChatMessage) {
+    let now = chrono::Local::now();
+    let day = now.format("%Y-%m-%d").to_string();
+    let safe: String = m.channel.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c == '@' { c } else { '_' }).collect();
+    let stale = files.get(&m.channel).is_none_or(|(d, _)| *d != day);
+    if stale {
+        let dir = st.logs_dir.join(&safe);
+        let _ = std::fs::create_dir_all(&dir);
+        let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(format!("{day}.log"))) else { return };
+        files.insert(m.channel.clone(), (day, f));
+    }
+    if let Some((_, f)) = files.get_mut(&m.channel) {
+        let who = if m.author.display.is_empty() { "*".to_string() } else { m.author.display.clone() };
+        let ev = m.event_text.as_deref().map(|e| format!("[{e}] ")).unwrap_or_default();
+        let _ = writeln!(f, "[{}] {who}: {ev}{}", now.format("%H:%M:%S"), m.text);
+    }
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let config_dir = app.path().app_config_dir()?;
+            let logs_dir = app.path().app_data_dir()?.join("logs");
+            let settings = std::fs::read(config_dir.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+            let (twitch, irc_rx) = twitch::Twitch::new();
+            let st = Arc::new(AppState {
+                app: app.handle().clone(),
+                http: reqwest::Client::builder().gzip(true).timeout(std::time::Duration::from_secs(20)).build()?,
+                tx: broadcast::channel(4096).0,
+                overlay_tx: broadcast::channel(64).0,
+                emotes: emotes::Emotes::default(),
+                settings: RwLock::new(settings),
+                twitch,
+                youtube: youtube::YouTube::new(),
+                joined: Mutex::new(HashSet::new()),
+                yt_tasks: Mutex::new(HashMap::new()),
+                overlay_clients: AtomicUsize::new(0),
+                overlay_port: Mutex::new(None),
+                overlay_error: Mutex::new(None),
+                pinned: Mutex::new(Value::Null),
+                config_dir,
+                logs_dir,
+            });
+            app.manage(st.clone());
+            let rt = tauri::async_runtime::handle();
+            rt.spawn(fanout(st.clone()));
+            rt.spawn(twitch::irc_task(st.clone(), irc_rx));
+            rt.spawn(twitch::viewer_task(st.clone()));
+            rt.spawn(overlay::serve(st.clone()));
+            let s2 = st.clone();
+            rt.spawn(async move {
+                s2.emotes.load_global(&s2.http).await;
+                twitch::after_login(&s2).await;
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_settings,
+            save_settings,
+            sync_channels,
+            get_accounts,
+            twitch_login,
+            youtube_login,
+            logout,
+            send_message,
+            mod_action,
+            user_info,
+            emote_names,
+            pin_message,
+            overlay_info,
+            open_logs
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Chat+");
+}
+
