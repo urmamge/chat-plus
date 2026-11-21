@@ -31,7 +31,7 @@ Emotes come from [7TV](https://7tv.app), [BetterTTV](https://betterttv.com) and 
 
 ## Signing in (only needed to send or moderate)
 
-Logins are stored in Windows Credential Manager, not in the settings file.
+Logins are stored in Windows Credential Manager (or the Secret Service keyring on Linux: KWallet / GNOME Keyring), not in the settings file.
 
 **Twitch:** register an app at [dev.twitch.tv/console/apps](https://dev.twitch.tv/console/apps):
 - OAuth Redirect URL `http://localhost`
@@ -53,7 +53,10 @@ Settings → Overlay → Copy URL (for example `http://127.0.0.1:8787/overlay/ma
 
 ## Building
 
-Needs Node, Rust (the `stable-x86_64-pc-windows-gnullvm` toolchain) and llvm-mingw. See `.cargo/config.toml`.
+Needs Node and Rust.
+
+- **Windows:** the `stable-x86_64-pc-windows-gnullvm` toolchain and llvm-mingw (see `.cargo/config.toml`). `npm run tauri` picks both up.
+- **Linux:** the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#linux) (WebKitGTK 4.1, etc.) plus libdbus for the keyring. On Arch/CachyOS: `sudo pacman -S --needed webkit2gtk-4.1 base-devel curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg dbus`. `scripts/install-linux.sh` builds and installs it to `~/.local` with a menu entry.
 
 ```
 npm install
