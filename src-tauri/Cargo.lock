@@ -605,6 +605,8 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "futures-util",
+ "gdkx11",
+ "gtk",
  "keyring",
  "mime_guess",
  "parking_lot 0.13.0",

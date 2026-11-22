@@ -41,6 +41,9 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsA
 # Logins go to the Secret Service (KWallet / GNOME Keyring) on Linux.
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+# Docked chats: make them transient for the media player's X11 window (stay above it).
+gtk = "0.18"
+gdkx11 = "0.18"
 
 [profile.release]
 codegen-units = 1

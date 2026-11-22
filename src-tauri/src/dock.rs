@@ -157,16 +157,25 @@ fn open(st: &Arc<AppState>, conn: u64, id: &str, channel: &str, rect: [i32; 4], 
         .decorations(false)
         .shadow(false)
         .skip_taskbar(true)
-        .resizable(false)
+        // GTK ignores set_size on a non-resizable window (it stayed 800x600 on Linux); there are
+        // no decorations, so it still can't be resized by hand.
+        .resizable(cfg!(not(windows)))
         .focused(false)
         .visible(false);
     #[cfg(windows)]
     if owner != 0 {
         b = b.owner_raw(windows::Win32::Foundation::HWND(owner as *mut std::ffi::c_void));
     }
+    #[cfg(not(windows))]
+    {
+        let [x, y, width, height] = rect;
+        b = b.position(x as f64, y as f64).inner_size(width as f64, height as f64);
+    }
     trace(format!("conn {conn} build {label} for {id} {channel} (had {existing:?})"));
     match b.build() {
         Ok(w) => {
+            #[cfg(target_os = "linux")]
+            set_owner(&w, owner);
             place(&w, rect, visible);
             if let Some(c) = st.dock.conns.lock().get_mut(&conn) {
                 c.chats.insert(id.to_string(), (label, channel.to_string()));
@@ -193,6 +202,27 @@ fn place(w: &tauri::WebviewWindow, [x, y, width, height]: [i32; 4], visible: boo
         let _ = w.set_size(tauri::PhysicalSize::new(width as u32, height as u32));
         let _ = if visible { w.show() } else { w.hide() };
     }
+}
+
+/// Linux (X11): the media player sends its X11 window id as `hwnd`. Making the chat transient
+/// for it is the X11 version of a Windows owned window: KWin keeps the chat above the player
+/// and minimises it with it.
+#[cfg(target_os = "linux")]
+fn set_owner(w: &tauri::WebviewWindow, owner: isize) {
+    if owner == 0 {
+        return;
+    }
+    let w2 = w.clone();
+    let _ = w.run_on_main_thread(move || {
+        use gtk::prelude::*;
+        let Ok(gw) = w2.gtk_window() else { return };
+        gw.realize();
+        let Some(gdk_win) = gw.window() else { return };
+        let Ok(xd) = gdk_win.display().downcast::<gdkx11::X11Display>() else { return };
+        let foreign = gdkx11::X11Window::foreign_new_for_display(&xd, owner as std::os::raw::c_ulong);
+        gdk_win.set_transient_for(foreign.upcast_ref::<gtk::gdk::Window>());
+        trace(format!("owner set to x11 window {owner}"));
+    });
 }
 
 fn destroy(st: &AppState, label: &str) {

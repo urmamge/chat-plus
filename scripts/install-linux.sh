@@ -14,7 +14,7 @@ Comment=Twitch + YouTube stream chat
 Exec=$HOME/.local/bin/chat-plus
 Icon=chat-plus
 Categories=Network;Chat;
-StartupWMClass=chat-plus
+StartupWMClass=Chat-plus
 DESKTOP
 update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 echo "Installed: $HOME/.local/bin/chat-plus (Chat+ is in the app menu)"
