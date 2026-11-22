@@ -1,4 +1,4 @@
-//! Login tokens live in Windows Credential Manager, never in the settings file.
+//! Login tokens live in the OS keyring (Windows Credential Manager, or the Secret Service on Linux), never in the settings file.
 
 use serde::{de::DeserializeOwned, Serialize};
 

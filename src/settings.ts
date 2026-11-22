@@ -154,7 +154,8 @@ const PAGES: [string, string][] = [
 
 function generalPage() {
   const g = S.general;
-  // Start with Windows lives in the registry (Run key), not the settings file.
+  // Start-at-login lives in the OS (Windows Run key / XDG autostart entry), not the settings file.
+  const isWin = navigator.userAgent.includes("Windows");
   const auto = el("label", "check");
   const autoBox = el("input");
   autoBox.type = "checkbox";
@@ -170,7 +171,7 @@ function generalPage() {
       autoErr.textContent = String(e);
     }
   };
-  auto.append(autoBox, "Start Chat+ when Windows starts", autoErr);
+  auto.append(autoBox, isWin ? "Start Chat+ when Windows starts" : "Start Chat+ when you log in", autoErr);
   return [
     el("h1", "", "General"),
     section("Window", auto, check("Keep Chat+ on top of other windows (also the pin button in the tab bar)", () => g.alwaysOnTop, (v) => (g.alwaysOnTop = v))),
@@ -235,7 +236,7 @@ function accountsPage() {
   };
   return [
     el("h1", "", "Accounts"),
-    para("Reading chat never needs an account. Sign in only where you want to send messages or moderate. Logins are stored in Windows Credential Manager, not in the settings file."),
+    para("Reading chat never needs an account. Sign in only where you want to send messages or moderate. Logins are stored in " + (navigator.userAgent.includes("Windows") ? "Windows Credential Manager" : "your system keyring") + ", not in the settings file."),
     builtin.twitch
       ? section("Twitch", status("twitch"), para("Click Sign in, then approve Chat+ on the Twitch page that opens."))
       : section(

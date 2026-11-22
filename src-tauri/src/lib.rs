@@ -324,6 +324,19 @@ fn show_main(app: &AppHandle) {
 }
 
 pub fn run() {
+    // Wayland doesn't let an app keep its window on top (the pin button) or place a window
+    // (docked chats beside the media player); under XWayland both work, so use X11 on Linux.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("GDK_BACKEND").is_none() {
+        // Safe: nothing else is running yet.
+        unsafe { std::env::set_var("GDK_BACKEND", "x11") };
+    }
+    // WebKitGTK's DMA-BUF renderer can't get GBM buffers on NVIDIA under X11 ("Failed to
+    // create GBM buffer"), which leaves every window blank.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
     let dock_only = std::env::args().any(|a| a == "--dock");
     tauri::Builder::default()
         // A second start hands over to the running Chat+: `--dock` (from the media player) needs
