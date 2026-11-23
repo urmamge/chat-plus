@@ -74,3 +74,12 @@ npm run tauri build   # installer in src-tauri/target/release/bundle/nsis
 - `src-tauri/src/overlay.rs`: a local web server for the overlay page and a WebSocket that streams chat to it.
 - `src/render.ts`: draws a chat message. The app and the overlay share it, so they look alike.
 - `src/app.ts`, `src/settings.ts`, `src/overlay.ts`: the main window, the settings window and the overlay page.
+
+## OBS dock
+
+Chat+ can live inside OBS as a dock: OBS → Docks → Custom Browser Docks → URL
+`http://127.0.0.1:8787/obs` (the overlay port). It's the normal Chat+ interface talking to the
+running Chat+ over a WebSocket (`src-tauri/src/obs.rs`, shim in `obs.html`), so tabs, settings and
+accounts are shared with the window. Settings and the chatter list open as Chat+ windows.
+`chat-plus --obs` starts Chat+ in the background with no window, for an OBS script that starts it
+with OBS and closes it with OBS.

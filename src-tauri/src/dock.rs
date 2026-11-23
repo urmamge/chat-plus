@@ -247,7 +247,9 @@ pub fn close_from_chat(st: &Arc<AppState>, label: &str) {
 
 /// A Chat+ that only runs for docked chats quits once nothing uses it.
 pub fn maybe_exit(st: &AppState) {
-    let busy = !st.dock.conns.lock().is_empty() || st.app.webview_windows().keys().any(|l| !is_dock_label(l));
+    let busy = !st.dock.conns.lock().is_empty()
+        || crate::obs::CLIENTS.load(std::sync::atomic::Ordering::SeqCst) > 0
+        || st.app.webview_windows().keys().any(|l| !is_dock_label(l));
     let docks = st.app.webview_windows().keys().any(|l| is_dock_label(l));
     if !busy && !docks {
         st.app.exit(0);

@@ -20,7 +20,7 @@ struct Dist;
 
 pub const DEFAULT_PORT: u16 = 8787;
 
-fn file(path: &str) -> Response {
+pub fn file(path: &str) -> Response {
     match Dist::get(path) {
         Some(f) => {
             let mime = mime_guess::from_path(path).first_or_octet_stream();
@@ -77,6 +77,7 @@ pub async fn serve(st: Arc<AppState>) {
         .route("/overlay/{id}", get(page))
         .route("/assets/{*path}", get(asset))
         .route("/ws", get(ws))
+        .merge(crate::obs::routes())
         .with_state(st.clone());
     match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
         Ok(l) => {
