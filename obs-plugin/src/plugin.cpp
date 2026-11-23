@@ -3,7 +3,8 @@
 //
 // The dock shows Chat+'s own interface, served by the running Chat+ at
 // http://127.0.0.1:<overlay port>/obs, in OBS's built-in browser (the same way OBS's own Twitch /
-// YouTube chat docks work). Chat+ itself does the chat; see src-tauri/src/obs.rs.
+// YouTube chat docks work). OBS turns its browser panels off when it runs natively on Wayland, so
+// there Qt WebEngine shows the page instead. Chat+ itself does the chat; see src-tauri/src/obs.rs.
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
@@ -21,6 +22,7 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QWebEngineView>
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -102,12 +104,14 @@ public:
 		timer.stop();
 		if (browser)
 			browser->closeBrowser();
+		if (web)
+			web->setUrl(QUrl("about:blank"));
 	}
 
 private:
 	void tryLoad()
 	{
-		if (browser)
+		if (browser || web)
 			return timer.stop();
 		int port = chatplus_port();
 		if (!port_open(port)) {
@@ -117,25 +121,30 @@ private:
 				start_chatplus();
 			return;
 		}
-		QCef *cef = obs_browser_init_panel();
-		if (!cef) {
-			status->setText("OBS's browser isn't available,\nso the Chat+ dock can't show.");
-			return timer.stop();
-		}
-		cef->init_browser();
-		cef->wait_for_browser_init();
-		browser = cef->create_widget(this, "http://127.0.0.1:" + std::to_string(port) + "/obs");
-		browser->allowAllPopups(false);
+		std::string url = "http://127.0.0.1:" + std::to_string(port) + "/obs";
+		timer.stop();
 		layout->removeWidget(status);
 		status->hide();
-		layout->addWidget(browser);
-		timer.stop();
+		if (QCef *cef = obs_browser_init_panel()) {
+			cef->init_browser();
+			cef->wait_for_browser_init();
+			browser = cef->create_widget(this, url);
+			browser->allowAllPopups(false);
+			layout->addWidget(browser);
+			return;
+		}
+		// Wayland: OBS's browser panels are off, use Qt WebEngine.
+		web = new QWebEngineView(this);
+		web->page()->setBackgroundColor(QColor(14, 14, 16));
+		web->setUrl(QUrl(QString::fromStdString(url)));
+		layout->addWidget(web);
 	}
 
 	QVBoxLayout *layout;
 	QLabel *status;
 	QTimer timer;
 	QCefWidget *browser = nullptr;
+	QWebEngineView *web = nullptr;
 	int tries = 0;
 };
 
