@@ -53,6 +53,8 @@ let pinned: ChatMessage | null = null;
 const app = document.getElementById("app")!;
 /** Docked in the media player: one chat for one stream, no title bar, tabs or status bar. */
 let dock: ChannelRef | null = null;
+/** Running inside an OBS browser dock (obs.html), not a Chat+ window. */
+const obs = !!(window as unknown as { __CHATPLUS_OBS__?: boolean }).__CHATPLUS_OBS__;
 let realTabs: Tab[] = [];
 let realActive = "";
 
@@ -990,6 +992,11 @@ function renderTitleBar() {
     renderTitleBar();
   }, `tb-btn${S.general.alwaysOnTop ? " on" : ""}`);
   top.setAttribute("aria-pressed", String(S.general.alwaysOnTop));
+  if (obs) {
+    // OBS's dock has its own frame: no pin/minimise/maximise/close.
+    titleBar.append(brand, iconBtn("gear", "Settings (Ctrl+,)", () => openSettings(), "tb-btn"));
+    return;
+  }
   titleBar.append(
     brand,
     top,
@@ -1106,7 +1113,7 @@ function applyOnTop() {
 }
 
 function renderAll() {
-  if (!dock) applyOnTop();
+  if (!dock && !obs) applyOnTop();
   document.documentElement.style.setProperty("--fs", `${S.general.fontSize}px`);
   renderTabs();
   splitsEl.replaceChildren();
@@ -1129,7 +1136,7 @@ function renderAll() {
     focused = views[0] ?? null;
   }
   renderStatusBar();
-  if (!dock) fitWindow();
+  if (!dock && !obs) fitWindow();
 }
 
 let lastFit = 0;
@@ -1163,6 +1170,7 @@ let lastWidth = 0;
 async function openChatters(v: SplitView) {
   const keys = [...v.keys];
   const title = `Chatters · ${splitTitle(v.split)}`;
+  if (obs) return void invoke("open_window", { kind: "chatters", keys, title });
   const existing = await WebviewWindow.getByLabel("chatters");
   if (existing) {
     await emit("chatters-show", { keys, title });
@@ -1212,6 +1220,7 @@ function seenChatters(keys: string[]) {
 }
 
 export async function openSettings(page?: string) {
+  if (obs) return void invoke("open_window", { kind: "settings", page });
   const existing = await WebviewWindow.getByLabel("settings");
   if (existing) {
     await existing.setFocus();
@@ -1278,6 +1287,7 @@ export async function startApp(dockKey?: string) {
   splitsEl = el("main", "splits");
   statusBar = el("footer", "status");
   if (dock) app.append(splitsEl);
+  else if (obs) app.append(titleBar, tabBar, splitsEl, statusBar);
   else {
     app.append(titleBar, tabBar, splitsEl, statusBar);
     const win = getCurrentWindow();

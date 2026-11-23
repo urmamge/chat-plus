@@ -1,6 +1,7 @@
 mod dock;
 mod emotes;
 mod model;
+mod obs;
 mod overlay;
 mod secrets;
 mod twitch;
@@ -79,9 +80,14 @@ fn save_settings(st: St, settings: Value) -> Result<(), String> {
 /// in every channel some window (main or docked) still wants.
 #[tauri::command]
 fn sync_channels(st: St, window: tauri::WebviewWindow, keys: Vec<String>) {
+    sync_channels_for(&st, window.label(), keys);
+}
+
+/// `label` is a window, or an OBS dock ("obs-<n>").
+pub(crate) fn sync_channels_for(st: &AppState, label: &str, keys: Vec<String>) {
     let want: HashSet<String> = keys.into_iter().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect();
-    st.wants.lock().insert(window.label().to_string(), want);
-    reconcile(&st);
+    st.wants.lock().insert(label.to_string(), want);
+    reconcile(st);
 }
 
 /// A window is gone: stop wanting its channels.
@@ -338,11 +344,13 @@ pub fn run() {
         unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
     }
     let dock_only = std::env::args().any(|a| a == "--dock");
+    // Started by OBS (the Chat+ OBS plugin): run in the background for the OBS dock, no window.
+    let obs_only = std::env::args().any(|a| a == "--obs");
     tauri::Builder::default()
         // A second start hands over to the running Chat+: `--dock` (from the media player) needs
         // nothing more, a normal start brings up the main window.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
-            if !argv.iter().any(|a| a == "--dock") {
+            if !argv.iter().any(|a| a == "--dock" || a == "--obs") {
                 show_main(app);
             }
         }))
@@ -380,7 +388,10 @@ pub fn run() {
             rt.spawn(twitch::viewer_task(st.clone()));
             rt.spawn(overlay::serve(st.clone()));
             rt.spawn(dock::serve(st.clone()));
-            if dock_only {
+            obs::init(app.handle());
+            if obs_only {
+                // OBS's dock connects to the server; the OBS plugin closes Chat+ with OBS.
+            } else if dock_only {
                 // Started by the media player: if it never connects, don't linger.
                 let s3 = st.clone();
                 rt.spawn(async move {
@@ -434,7 +445,8 @@ pub fn run() {
             // Closing the last window normally quits, but not while the media player still
             // has docked chats coming and going.
             if let tauri::RunEvent::ExitRequested { code: None, api, .. } = ev {
-                if app.try_state::<Arc<AppState>>().is_some_and(|st| st.dock.connected()) {
+                let obs = obs::CLIENTS.load(std::sync::atomic::Ordering::SeqCst) > 0 || std::env::args().any(|a| a == "--obs");
+                if obs || app.try_state::<Arc<AppState>>().is_some_and(|st| st.dock.connected()) {
                     api.prevent_exit();
                 }
             }

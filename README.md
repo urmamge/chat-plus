@@ -74,3 +74,14 @@ npm run tauri build   # installer in src-tauri/target/release/bundle/nsis
 - `src-tauri/src/overlay.rs`: a local web server for the overlay page and a WebSocket that streams chat to it.
 - `src/render.ts`: draws a chat message. The app and the overlay share it, so they look alike.
 - `src/app.ts`, `src/settings.ts`, `src/overlay.ts`: the main window, the settings window and the overlay page.
+
+## OBS plugin (dock)
+
+`obs-plugin/` is an OBS plugin that adds a **Chat+** dock to the Docks menu. It starts Chat+ in the background (`chat-plus --obs`, no window) when OBS starts and closes it when OBS quits.
+
+The dock shows Chat+'s own interface, served by the running Chat+ at `http://127.0.0.1:<overlay port>/obs`, in OBS's built-in browser like OBS's own Twitch/YouTube chat docks. When OBS runs natively on Wayland it turns its browser panels off, so the plugin uses Qt WebEngine there instead.
+
+The page's Tauri calls go over the `/obs-ws` WebSocket (`src-tauri/src/obs.rs`, shim in `obs.html`), so tabs, settings and accounts are shared with the window. Settings and the chatter list open as Chat+ windows.
+
+Build/install (Linux, needs OBS headers, Qt 6 and qt6-webengine): `cd obs-plugin && make install`, restart OBS.
+`vendor/browser-panel.hpp` is from obs-browser (`panel/browser-panel.hpp`), matching OBS 33.

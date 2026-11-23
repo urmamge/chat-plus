@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Chat+</title>
+    <script>
+      // Chat+ inside an OBS browser dock (served by the running Chat+ at /obs). Stands in for
+      // Tauri's IPC: commands and events go over a WebSocket to Chat+ (src-tauri/src/obs.rs).
+      window.__CHATPLUS_OBS__ = true;
+      (function () {
+        var callbacks = new Map(), nextCb = 1;
+        var pending = new Map(), nextReq = 1;
+        var listeners = new Map(), nextEvent = 1; // event -> Map(eventId -> callback id)
+        var ws, queue = [], open = false;
+
+        function connect() {
+          ws = new WebSocket("ws://" + location.host + "/obs-ws");
+          ws.onopen = function () {
+            open = true;
+            queue.forEach(function (m) { ws.send(m); });
+            queue = [];
+          };
+          ws.onmessage = function (e) {
+            var m = JSON.parse(e.data);
+            if (m.event) {
+              var l = listeners.get(m.event);
+              if (l) l.forEach(function (cb, id) {
+                var f = callbacks.get(cb);
+                if (f) f({ event: m.event, id: id, payload: m.payload });
+              });
+            } else {
+              var p = pending.get(m.id);
+              if (!p) return;
+              pending.delete(m.id);
+              if ("err" in m) p[1](m.err); else p[0](m.ok);
+            }
+          };
+          ws.onclose = function () {
+            if (!open) return setTimeout(connect, 2000);
+            open = false;
+            // Chat+ went away (closed or restarted): reload once it's back.
+            var tryReload = function () {
+              fetch("/obs", { cache: "no-store" }).then(
+                function (r) { r.ok ? location.reload() : setTimeout(tryReload, 2000); },
+                function () { setTimeout(tryReload, 2000); });
+            };
+            setTimeout(tryReload, 2000);
+          };
+        }
+
+        function send(cmd, args) {
+          return new Promise(function (resolve, reject) {
+            var id = nextReq++;
+            pending.set(id, [resolve, reject]);
+            var m = JSON.stringify({ id: id, cmd: cmd, args: args || {} });
+            open ? ws.send(m) : queue.push(m);
+          });
+        }
+
+        window.__TAURI_INTERNALS__ = {
+          metadata: { currentWindow: { label: "obs" }, currentWebview: { windowLabel: "obs", label: "obs" } },
+          plugins: {},
+          callbacks: callbacks,
+          transformCallback: function (f, once) {
+            var id = nextCb++;
+            callbacks.set(id, once ? function (x) { callbacks.delete(id); if (f) f(x); } : f);
+            return id;
+          },
+          unregisterCallback: function (id) { callbacks.delete(id); },
+          runCallback: function (id, data) { var f = callbacks.get(id); if (f) f(data); },
+          convertFileSrc: function (p) { return p; },
+          invoke: function (cmd, args) {
+            args = args || {};
+            if (cmd === "plugin:event|listen") {
+              var id = nextEvent++;
+              if (!listeners.has(args.event)) listeners.set(args.event, new Map());
+              listeners.get(args.event).set(id, args.handler);
+              return Promise.resolve(id);
+            }
+            if (cmd === "plugin:event|unlisten") {
+              var l = listeners.get(args.event);
+              if (l) l.delete(args.eventId);
+              return Promise.resolve();
+            }
+            if (cmd.indexOf("plugin:window|") === 0 || cmd.indexOf("plugin:webview|") === 0) return Promise.resolve(null);
+            return send(cmd, args);
+          },
+        };
+        window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+          unregisterListener: function (event, id) { var l = listeners.get(event); if (l) l.delete(id); },
+        };
+        // Links open in the normal browser, not inside OBS.
+        document.addEventListener("click", function (e) {
+          var a = e.target && e.target.closest && e.target.closest("a[href]");
+          if (a && /^https?:/.test(a.href)) {
+            e.preventDefault();
+            send("plugin:opener|open_url", { url: a.href });
+          }
+        }, true);
+        connect();
+      })();
+    </script>
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body class="obs">
+    <div id="app"></div>
+  </body>
+</html>
