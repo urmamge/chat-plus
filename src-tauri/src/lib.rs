@@ -344,7 +344,7 @@ pub fn run() {
         unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
     }
     let dock_only = std::env::args().any(|a| a == "--dock");
-    // Started by OBS (the Chat+ OBS script): run in the background for the OBS dock, no window.
+    // Started by OBS (the Chat+ OBS plugin): run in the background for the OBS dock, no window.
     let obs_only = std::env::args().any(|a| a == "--obs");
     tauri::Builder::default()
         // A second start hands over to the running Chat+: `--dock` (from the media player) needs
@@ -390,7 +390,7 @@ pub fn run() {
             rt.spawn(dock::serve(st.clone()));
             obs::init(app.handle());
             if obs_only {
-                // OBS's dock connects to the server; OBS's script closes Chat+ with OBS.
+                // OBS's dock connects to the server; the OBS plugin closes Chat+ with OBS.
             } else if dock_only {
                 // Started by the media player: if it never connects, don't linger.
                 let s3 = st.clone();
