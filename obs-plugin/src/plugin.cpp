@@ -161,6 +161,14 @@ static void on_event(enum obs_frontend_event ev, void *)
 
 bool obs_module_load(void)
 {
+	// Qt WebEngine (the Wayland fallback dock) is a second Chromium in OBS's process. On NVIDIA it
+	// can't use GBM and falls back to Vulkan, and once obs-browser (CEF) starts, e.g. when adding a
+	// browser source, its Vulkan memory import fails and qFatal() takes all of OBS down. A chat dock
+	// doesn't need the GPU, so render it in software. Must be set before WebEngine initialises.
+	QByteArray flags = qgetenv("QTWEBENGINE_CHROMIUM_FLAGS");
+	if (!flags.contains("--disable-gpu"))
+		qputenv("QTWEBENGINE_CHROMIUM_FLAGS", (flags + " --disable-gpu").trimmed());
+
 	start_chatplus();
 	obs_frontend_add_event_callback(on_event, nullptr);
 	return true;
