@@ -46,16 +46,21 @@ jobs:
         env:
           TWITCH: ${{ secrets.CHATPLUS_TWITCH_CLIENT_ID }}
       - run: npm ci
+      # Each build clears the AppImage folder, so move each app's files out before the next.
       - name: Chat+
-        run: npm run tauri build
+        run: |
+          npm run tauri build
+          mkdir -p dist-release
+          mv src-tauri/target/release/bundle/appimage/*.AppImage src-tauri/target/release/bundle/deb/*.deb dist-release/
       - name: Stream Manager
-        run: npm run tauri:stream build
+        run: |
+          npm run tauri:stream build
+          mv src-tauri/target/release/bundle/appimage/*.AppImage src-tauri/target/release/bundle/deb/*.deb dist-release/
+          ls -l dist-release
       - uses: actions/upload-artifact@v4
         with:
           name: linux
-          path: |
-            src-tauri/target/release/bundle/appimage/*.AppImage
-            src-tauri/target/release/bundle/deb/*.deb
+          path: dist-release/*
 
   windows:
     needs: check
@@ -152,7 +157,7 @@ jobs:
           name: ${{ github.ref_name }}
           body_path: notes.md
           files: |
-            out/linux/**/*.AppImage
-            out/linux/**/*.deb
+            out/linux/*.AppImage
+            out/linux/*.deb
             out/windows/*.exe
             out/obs-plugins/*.so
