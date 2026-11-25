@@ -9,6 +9,8 @@ import {
   ChannelRef, channelKey, channelLabel, ChatEvent, ChatMessage, lines, parseChannel, Platform, PLATFORMS,
   Settings, Split, Tab, uid, withDefaults, defaultOverlay, RoomModes,
 } from "./types";
+import { STREAM } from "./edition";
+import { iconBtn, tbBrand, windowControls } from "./titlebar";
 
 type Accounts = { twitch: string | null; youtube: string | null };
 type Status = { state: string; live: boolean | null; viewers: number | null; detail: string | null };
@@ -253,27 +255,7 @@ function splitTitle(sp: Split): string {
   return new Set(names.map((n) => n.toLowerCase())).size === 1 ? names[0] : sp.channels.map(channelLabel).join(" + ");
 }
 
-const ICONS = {
-  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
-  modes: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
-  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20c0-3-1.7-5.2-4.3-5.8"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  close: '<path d="M6 6l12 12M18 6L6 18"/>',
-  pin: '<path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5z"/><path d="M12 14v6"/>',
-  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
-  min: '<path d="M5 12h14"/>',
-  max: '<rect x="5" y="5" width="14" height="14" rx="1"/>',
-  restore: '<rect x="4" y="8" width="12" height="12" rx="1"/><path d="M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3"/>',
-};
 
-function iconBtn(icon: keyof typeof ICONS, label: string, onclick: () => void, cls = "icon-btn") {
-  const b = el("button", cls);
-  b.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[icon]}</svg>`;
-  b.title = label;
-  b.setAttribute("aria-label", label.replace(/ \(.*\)$/, ""));
-  b.onclick = onclick;
-  return b;
-}
 
 function describeModes(m: RoomModes): string[] {
   const out: string[] = [];
@@ -293,8 +275,14 @@ function renderHeader(v: SplitView) {
   if (!dock) title.onclick = () => channelDialog({ mode: "edit", split: v.split });
   else title.title = "";
   h.append(title);
+  let total = 0;
+  let counted = 0;
   for (const c of v.split.channels) {
     const st = statuses.get(channelKey(c));
+    if (st?.viewers != null && st.live !== false && st.state !== "error") {
+      total += st.viewers;
+      counted++;
+    }
     const chip = el("span", "chip");
     chip.append(platformIcon(c.platform));
     // Just the logo, plus the viewer count when it's known.
@@ -306,6 +294,12 @@ function renderHeader(v: SplitView) {
     if (st?.state === "error") chip.classList.add("err");
     if (st?.live === false || !st || st.state === "connecting") chip.classList.add("dim");
     h.append(chip);
+  }
+  // A combined count when more than one channel here reports viewers.
+  if (counted > 1) {
+    const sum = el("span", "chip viewers-total", `${compact(total)} total`);
+    sum.title = `${total.toLocaleString()} viewers across this chat's streams`;
+    h.append(sum);
   }
   h.append(el("span", "grow"));
   h.append(iconBtn("search", "Search this chat (Ctrl+F)", () => toggleSearch(v)));
@@ -974,17 +968,7 @@ let maximized = false;
 
 /** Our own title bar (the window has no Windows frame), so pin and settings sit beside minimise and maximise. */
 function renderTitleBar() {
-  const w = getCurrentWindow();
   titleBar.replaceChildren();
-  const brand = el("div", "tb-brand");
-  brand.setAttribute("data-tauri-drag-region", "");
-  const logo = el("img", "tb-logo");
-  logo.src = "/icon.svg";
-  logo.alt = "";
-  logo.setAttribute("data-tauri-drag-region", "");
-  const name = el("span", "", "Chat+");
-  name.setAttribute("data-tauri-drag-region", "");
-  brand.append(logo, name);
   const top = iconBtn("pin", S.general.alwaysOnTop ? "Always on top: on (click to turn off)" : "Keep Chat+ on top of other windows", () => {
     S.general.alwaysOnTop = !S.general.alwaysOnTop;
     applyOnTop();
@@ -992,19 +976,12 @@ function renderTitleBar() {
     renderTitleBar();
   }, `tb-btn${S.general.alwaysOnTop ? " on" : ""}`);
   top.setAttribute("aria-pressed", String(S.general.alwaysOnTop));
-  if (obs) {
-    // OBS's dock has its own frame: no pin/minimise/maximise/close.
-    titleBar.append(brand, iconBtn("gear", "Settings (Ctrl+,)", () => openSettings(), "tb-btn"));
-    return;
-  }
-  titleBar.append(
-    brand,
-    top,
-    iconBtn("gear", "Settings (Ctrl+,)", () => openSettings(), "tb-btn"),
-    iconBtn("min", "Minimise", () => w.minimize(), "tb-btn"),
-    iconBtn(maximized ? "restore" : "max", maximized ? "Restore" : "Maximise", () => w.toggleMaximize(), "tb-btn"),
-    iconBtn("close", "Close", () => w.close(), "tb-btn tb-close"),
-  );
+  // Stream Manager: the Stream screen (title, category, viewers) is a window of its own.
+  const stream = STREAM ? [iconBtn("stream", "Stream info: title, category, viewers", () => invoke("show_window", { kind: "stream" }), "tb-btn")] : [];
+  const gear = iconBtn("gear", "Settings (Ctrl+,)", () => openSettings(), "tb-btn");
+  // OBS's dock has its own frame: no pin/minimise/maximise/close.
+  if (obs) titleBar.append(tbBrand("Chat+"), ...stream, gear);
+  else titleBar.append(tbBrand("Chat+"), ...stream, top, gear, ...windowControls(maximized));
 }
 
 

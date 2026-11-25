@@ -1,11 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main, settings, chatters and docked (media player) windows",
+  "description": "Main, settings, chatters, stream (Stream Manager) and docked (media player) windows",
   "windows": [
     "main",
     "settings",
     "chatters",
+    "stream",
     "dock-*"
   ],
   "permissions": [

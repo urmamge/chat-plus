@@ -1,0 +1,18 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Stream Manager",
+  "mainBinaryName": "stream-manager",
+  "identifier": "com.urmamge.streammanager",
+  "build": {
+    "beforeDevCommand": "npm run dev:stream",
+    "beforeBuildCommand": "npm run build:stream"
+  },
+  "bundle": {
+    "shortDescription": "Chat+ with stream title, category and viewer counts",
+    "windows": {
+      "nsis": {
+        "installerHooks": "./windows/stream-manager-hooks.nsh"
+      }
+    }
+  }
+}

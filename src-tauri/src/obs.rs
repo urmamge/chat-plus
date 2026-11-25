@@ -150,6 +150,26 @@ async fn call(st: &Arc<AppState>, label: &str, cmd: &str, a: &Value) -> Result<V
             }
             Ok(Value::Null)
         }
+        "show_window" => {
+            show_window(s(), arg(a, "kind")?);
+            Ok(Value::Null)
+        }
+        #[cfg(feature = "stream")]
+        "stream_info" => stream::stream_info(s()).await,
+        #[cfg(feature = "stream")]
+        "stream_viewers" => stream::stream_viewers(s(), arg(a, "videoId")?).await,
+        #[cfg(feature = "stream")]
+        "stream_set_twitch" => val(stream::stream_set_twitch(s(), arg(a, "title")?, arg(a, "categoryId")?, arg(a, "tags")?).await),
+        #[cfg(feature = "stream")]
+        "stream_set_youtube" => val(stream::stream_set_youtube(s(), arg(a, "videoId")?, arg(a, "title")?, arg(a, "description")?, arg(a, "categoryId")?).await),
+        #[cfg(feature = "stream")]
+        "twitch_categories" => stream::twitch_categories(s(), arg(a, "query")?).await,
+        #[cfg(feature = "stream")]
+        "youtube_categories" => stream::youtube_categories(s()).await,
+        #[cfg(feature = "stream")]
+        "stream_presets" => Ok(stream::stream_presets(s())),
+        #[cfg(feature = "stream")]
+        "save_stream_presets" => val(stream::save_stream_presets(s(), arg(a, "presets")?)),
         // Window-only calls (always on top, sizes) mean nothing inside OBS.
         _ => Ok(Value::Null),
     }

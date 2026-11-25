@@ -5,8 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:stream": "vite --mode stream",
     "build": "tsc && vite build",
-    "tauri": "node scripts/tauri.mjs"
+    "build:stream": "tsc && vite build --mode stream",
+    "tauri": "node scripts/tauri.mjs",
+    "tauri:stream": "node scripts/tauri.mjs --stream"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",

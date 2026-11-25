@@ -1,15 +1,24 @@
-# Builds the Chat+ OBS plugin (no CMake needed): make && make install   (then restart OBS)
+# Builds the OBS plugin (no CMake needed): make && make install   (then restart OBS)
+# Stream Manager's plugin: make EDITION=stream && make EDITION=stream install
+EDITION ?= chat
+ifeq ($(EDITION),stream)
+NAME = stream-manager-obs
+EXTRA = -DSTREAM_EDITION
+else
+NAME = chat-plus-obs
+EXTRA =
+endif
 CXXFLAGS ?= -O2
-CXXFLAGS += -std=c++17 -fPIC -Wall -Ivendor $(filter-out -std=% -Werror%,$(shell pkg-config --cflags libobs Qt6Widgets Qt6WebEngineWidgets)) -I/usr/include/obs
+CXXFLAGS += -std=c++17 -fPIC -Wall -Ivendor $(EXTRA) $(filter-out -std=% -Werror%,$(shell pkg-config --cflags libobs Qt6Widgets Qt6WebEngineWidgets)) -I/usr/include/obs
 LIBS = $(shell pkg-config --libs libobs Qt6Widgets Qt6WebEngineWidgets) -lobs-frontend-api
-DEST = $(HOME)/.config/obs-studio/plugins/chat-plus-obs
+DEST = $(HOME)/.config/obs-studio/plugins/$(NAME)
 
-build/chat-plus-obs.so: src/plugin.cpp vendor/browser-panel.hpp
+build/$(NAME).so: src/plugin.cpp vendor/browser-panel.hpp
 	mkdir -p build
 	$(CXX) $(CXXFLAGS) -shared -o $@ src/plugin.cpp $(LIBS)
 
-install: build/chat-plus-obs.so
-	install -Dm755 $< $(DEST)/bin/64bit/chat-plus-obs.so
+install: build/$(NAME).so
+	install -Dm755 $< $(DEST)/bin/64bit/$(NAME).so
 	mkdir -p $(DEST)/data
 
 clean:

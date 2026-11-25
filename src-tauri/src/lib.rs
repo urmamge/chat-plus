@@ -4,6 +4,8 @@ mod model;
 mod obs;
 mod overlay;
 mod secrets;
+#[cfg(feature = "stream")]
+mod stream;
 mod twitch;
 mod youtube;
 
@@ -38,7 +40,7 @@ pub struct AppState {
     pub overlay_port: Mutex<Option<u16>>,
     pub overlay_error: Mutex<Option<String>>,
     pinned: Mutex<Value>,
-    config_dir: PathBuf,
+    pub(crate) config_dir: PathBuf,
     logs_dir: PathBuf,
 }
 
@@ -51,9 +53,9 @@ impl AppState {
     }
 }
 
-type St<'a> = State<'a, Arc<AppState>>;
+pub(crate) type St<'a> = State<'a, Arc<AppState>>;
 
-fn err(e: impl std::fmt::Display) -> String {
+pub(crate) fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
@@ -269,6 +271,19 @@ fn overlay_info(st: St) -> Value {
     })
 }
 
+/// Brings up the Chat+ screen ("main") or, in Stream Manager, the Stream screen ("stream").
+#[tauri::command]
+fn show_window(st: St, kind: String) {
+    let app = st.app.clone();
+    let _ = st.app.run_on_main_thread(move || match kind.as_str() {
+        "main" => show_main(&app),
+        #[cfg(feature = "stream")]
+        // From the Chat+ screen's title bar.
+        "stream" => show_stream(&app, true),
+        _ => {}
+    });
+}
+
 #[tauri::command]
 fn open_logs(st: St) {
     let _ = std::fs::create_dir_all(&st.logs_dir);
@@ -329,6 +344,94 @@ fn show_main(app: &AppHandle) {
     }
 }
 
+/// The Stream screen (Stream Manager only), a window of its own. `beside_main`: opened from the
+/// Chat+ screen, so a new window goes next to it; otherwise it goes where it was last time.
+#[cfg(feature = "stream")]
+fn show_stream(app: &AppHandle, beside_main: bool) {
+    if let Some(w) = app.get_webview_window("stream") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    let ((w, h), pos) = stream::new_window_place(app, beside_main);
+    let mut b = tauri::WebviewWindowBuilder::new(app, "stream", tauri::WebviewUrl::App("index.html#stream".into()))
+        .title("Stream")
+        // Own title bar, like the Chat+ screen.
+        .decorations(false)
+        .inner_size(w, h)
+        .min_inner_size(420.0, 400.0);
+    if let Some((x, y)) = pos {
+        b = b.position(x, y);
+    }
+    if let Err(e) = b.build() {
+        eprintln!("couldn't open the stream window: {e}");
+    }
+}
+
+/// What a normal start (or a second start handing over) opens. Stream Manager opens the Stream
+/// screen, or the Chat+ screen with `--chat` (its "Chat+" menu entry); Chat+ opens Chat+.
+fn show_start(app: &AppHandle, argv: &[String]) {
+    #[cfg(feature = "stream")]
+    if !argv.iter().any(|a| a == "--chat") {
+        return show_stream(app, false);
+    }
+    let _ = argv;
+    show_main(app);
+}
+
+/// The command list, plus Stream Manager's own commands in that build.
+macro_rules! handlers {
+    ($($extra:path),* $(,)?) => {
+        tauri::generate_handler![
+            get_settings,
+            save_settings,
+            sync_channels,
+            get_accounts,
+            twitch_login,
+            builtin_clients,
+            youtube_login,
+            logout,
+            send_message,
+            mod_action,
+            user_info,
+            emote_names,
+            pin_message,
+            set_chat_mode,
+            chat_modes,
+            chatters,
+            twitch_needs_relogin,
+            overlay_info,
+            open_logs,
+            dock_close,
+            show_window,
+            $($extra),*
+        ]
+    };
+}
+
+#[cfg(feature = "stream")]
+macro_rules! all_handlers {
+    () => {
+        handlers![
+            stream::stream_info,
+            stream::stream_viewers,
+            stream::stream_set_twitch,
+            stream::stream_set_youtube,
+            stream::twitch_categories,
+            stream::youtube_categories,
+            stream::stream_presets,
+            stream::save_stream_presets,
+        ]
+    };
+}
+#[cfg(not(feature = "stream"))]
+macro_rules! all_handlers {
+    () => {
+        handlers![]
+    };
+}
+
 pub fn run() {
     // Wayland doesn't let an app keep its window on top (the pin button) or place a window
     // (docked chats beside the media player); under XWayland both work, so use X11 on Linux.
@@ -351,13 +454,19 @@ pub fn run() {
         // nothing more, a normal start brings up the main window.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
             if !argv.iter().any(|a| a == "--dock" || a == "--obs") {
-                show_main(app);
+                show_start(app, &argv);
             }
         }))
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
+        // Starting with the computer opens the Chat+ screen in both apps.
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            if cfg!(feature = "stream") { Some(vec!["--chat"]) } else { None },
+        ))
         .setup(move |app| {
             let config_dir = app.path().app_config_dir()?;
+            #[cfg(feature = "stream")]
+            stream::import_chatplus_settings(&config_dir);
             let logs_dir = app.path().app_data_dir()?.join("logs");
             let settings = std::fs::read(config_dir.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
             let (twitch, irc_rx) = twitch::Twitch::new();
@@ -386,6 +495,7 @@ pub fn run() {
             rt.spawn(fanout(st.clone()));
             rt.spawn(twitch::irc_task(st.clone(), irc_rx));
             rt.spawn(twitch::viewer_task(st.clone()));
+            rt.spawn(youtube::viewer_task(st.clone()));
             rt.spawn(overlay::serve(st.clone()));
             rt.spawn(dock::serve(st.clone()));
             obs::init(app.handle());
@@ -401,7 +511,7 @@ pub fn run() {
                     }
                 });
             } else {
-                show_main(app.handle());
+                show_start(app.handle(), &std::env::args().collect::<Vec<_>>());
             }
             let s2 = st.clone();
             rt.spawn(async move {
@@ -410,29 +520,14 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            get_settings,
-            save_settings,
-            sync_channels,
-            get_accounts,
-            twitch_login,
-            builtin_clients,
-            youtube_login,
-            logout,
-            send_message,
-            mod_action,
-            user_info,
-            emote_names,
-            pin_message,
-            set_chat_mode,
-            chat_modes,
-            chatters,
-            twitch_needs_relogin,
-            overlay_info,
-            open_logs,
-            dock_close
-        ])
+        .invoke_handler(all_handlers!())
         .on_window_event(|w, ev| {
+            #[cfg(feature = "stream")]
+            if matches!(ev, tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_)) && w.label() == "stream" {
+                if let Some(st) = w.app_handle().try_state::<Arc<AppState>>() {
+                    stream::window_changed(st.inner(), w);
+                }
+            }
             if let tauri::WindowEvent::Destroyed = ev {
                 if let Some(st) = w.app_handle().try_state::<Arc<AppState>>() {
                     forget_window(&st, w.label());
@@ -440,7 +535,7 @@ pub fn run() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("error while running Chat+")
+        .expect("error while starting")
         .run(|app, ev| {
             // Closing the last window normally quits, but not while the media player still
             // has docked chats coming and going.
