@@ -9,9 +9,19 @@ import { fileURLToPath } from "node:url";
 
 const env = { ...process.env };
 if (process.platform === "win32") {
-  const mingw = path.join(os.homedir(), "AppData/Local/llvm-mingw/llvm-mingw-20261104-ucrt-x86_64/bin");
-  env.PATH = `${mingw}${path.delimiter}${process.env.PATH}`;
+  // llvm-mingw's folder: $LLVM_MINGW, or where its portable zip was unpacked in AppData.
+  const root = (process.env.LLVM_MINGW ?? path.join(os.homedir(), "AppData/Local/llvm-mingw/llvm-mingw-20261104-ucrt-x86_64")).replace(/\\/g, "/");
+  const bin = `${root}/bin`;
+  const clang = `${bin}/x86_64-w64-mingw32-clang`;
+  env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
   env.RUSTUP_TOOLCHAIN ??= "stable-x86_64-pc-windows-gnullvm";
+  // Link statically with llvm-mingw, so neither Visual Studio nor an admin install is needed.
+  env.CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER ??= `${clang}.exe`;
+  env.CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_RUSTFLAGS ??= `-C target-feature=+crt-static -C link-arg=-static -L native=${root}/x86_64-w64-mingw32/lib`;
+  env.CC_x86_64_pc_windows_gnullvm ??= `${clang}.exe`;
+  env.CXX_x86_64_pc_windows_gnullvm ??= `${clang}++.exe`;
+  env.AR_x86_64_pc_windows_gnullvm ??= `${bin}/llvm-ar.exe`;
+  env.WINDRES ??= `${bin}/x86_64-w64-mingw32-windres.exe`;
 }
 let args = process.argv.slice(2);
 if (args.includes("--stream")) {

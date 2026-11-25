@@ -8,6 +8,20 @@ Chat+ is a desktop chat client for streamers. It works like Chatterino (tabs, sp
 - Combined feeds: one tab can merge your Twitch and YouTube chat into a single stream, with each message marked with its platform.
 - An OBS overlay: add one URL as a Browser Source and your combined chat shows on stream. Background, font, size, icons, fading, filters and more are set in Settings → Overlay, with a live preview.
 
+## Download
+
+Get the latest version from the [Releases](https://github.com/urmamge/chat-plus/releases) page. Each release has both apps:
+
+| | Chat+ | Stream Manager |
+|---|---|---|
+| Linux | `Chat+_…_amd64.AppImage` or `.deb` | `Stream.Manager_…_amd64.AppImage` or `.deb` |
+| Windows | `Chat+_…_x64-setup.exe` | not yet (Linux only for now) |
+| OBS plugin (Linux) | `chat-plus-obs.so` | `stream-manager-obs.so` |
+
+**Stream Manager** is Chat+ plus a Stream screen for your title, category and viewer counts (see [below](#stream-manager)). Install one or the other.
+
+The OBS plugins are built on Arch Linux for OBS 33; on other distros or OBS versions they may not load, so build them yourself (see [OBS plugin](#obs-plugin-dock)). To install one, put it in `~/.config/obs-studio/plugins/chat-plus-obs/bin/64bit/` (or `stream-manager-obs/…`) and restart OBS. The plugin starts the app from `~/.local/bin/chat-plus` (or `stream-manager`), or from `PATH`, which is where the `.deb` puts it; if you use the AppImage, save it as `~/.local/bin/chat-plus` (or `stream-manager`) and make it executable.
+
 ## Credits
 
 Chat+ is inspired by [Chatterino](https://chatterino.com), the Twitch chat client it's modelled on. The tabs, splits, user cards and keyboard habits all come from there. Chat+ isn't affiliated with the Chatterino team.
@@ -33,14 +47,14 @@ Emotes come from [7TV](https://7tv.app), [BetterTTV](https://betterttv.com) and 
 
 Logins are stored in Windows Credential Manager (or the Secret Service keyring on Linux: KWallet / GNOME Keyring), not in the settings file.
 
-**Twitch:** register an app at [dev.twitch.tv/console/apps](https://dev.twitch.tv/console/apps):
+**Twitch:** release builds have a Twitch app built in, so just click Sign in. To use your own instead (or when building Chat+ yourself), register an app at [dev.twitch.tv/console/apps](https://dev.twitch.tv/console/apps):
 - OAuth Redirect URL `http://localhost`
 - Category Chat Bot
 - Client Type **Public**
 
 Paste the Client ID in Settings → Accounts and click Sign in.
 
-**YouTube:** in [Google Cloud Console](https://console.cloud.google.com/):
+**YouTube:** you use your own Google app, so your sends and stream updates come out of your own daily API quota rather than one shared by everyone. Set it up once in [Google Cloud Console](https://console.cloud.google.com/):
 1. Create a project and enable **YouTube Data API v3**.
 2. Configure the OAuth consent screen as External, and add your Google account as a test user.
 3. Create an OAuth client ID of type **Desktop app**.
@@ -67,13 +81,13 @@ Stream Manager is Chat+ plus a **Stream screen**: your stream's title, Twitch ca
 
 Needs Node and Rust.
 
-- **Windows:** the `stable-x86_64-pc-windows-gnullvm` toolchain and llvm-mingw (see `.cargo/config.toml`). `npm run tauri` picks both up.
+- **Windows:** the `stable-x86_64-pc-windows-gnullvm` toolchain and [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) (the `ucrt-x86_64` zip, unpacked to `%LOCALAPPDATA%\llvm-mingw\` or pointed to with `LLVM_MINGW`). `npm run tauri` picks both up.
 - **Linux:** the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#linux) (WebKitGTK 4.1, etc.) plus libdbus for the keyring. On Arch/CachyOS: `sudo pacman -S --needed webkit2gtk-4.1 base-devel curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg dbus`. `scripts/install-linux.sh` builds and installs it to `~/.local` with a menu entry (`scripts/install-linux.sh stream` for Stream Manager).
 
 ```
 npm install
 npm run tauri dev     # run in development
-npm run tauri build   # installer in src-tauri/target/release/bundle/nsis
+npm run tauri build   # installers in src-tauri/target/release/bundle (nsis on Windows, appimage/deb on Linux)
 ```
 
 `npm run tauri` goes through `scripts/tauri.mjs`, which puts llvm-mingw on PATH for the icon resource compiler.
@@ -97,3 +111,7 @@ The page's Tauri calls go over the `/obs-ws` WebSocket (`src-tauri/src/obs.rs`, 
 
 Build/install (Linux, needs OBS headers, Qt 6 and qt6-webengine): `cd obs-plugin && make install`, restart OBS.
 `vendor/browser-panel.hpp` is from obs-browser (`panel/browser-panel.hpp`), matching OBS 33.
+
+## License
+
+[MIT](LICENSE). `obs-plugin/vendor/browser-panel.hpp` comes from [obs-browser](https://github.com/obsproject/obs-browser) and keeps its own license (GPL-2.0).

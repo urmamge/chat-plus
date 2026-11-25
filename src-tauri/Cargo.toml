@@ -1,6 +1,7 @@
 [package]
 name = "chat-plus"
-version = "0.1.0"
+version = "0.2.0"
+license = "MIT"
 description = "Chat+ - multi-platform stream chat client"
 authors = ["urmamge"]
 edition = "2024"

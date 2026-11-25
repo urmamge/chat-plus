@@ -485,7 +485,9 @@ function slug(name: string) {
 function aboutPage() {
   return [
     el("h1", "", "About Chat+"),
-    para("Chat+ 0.1.0 · Twitch and YouTube chat in one window, with a built-in OBS overlay."),
+    para(STREAM
+      ? `Stream Manager ${__APP_VERSION__} · Chat+ (Twitch and YouTube chat in one window, with a built-in OBS overlay) plus a Stream screen for your title, category and viewer counts.`
+      : `Chat+ ${__APP_VERSION__} · Twitch and YouTube chat in one window, with a built-in OBS overlay.`),
     section(
       "Credits",
       para(
