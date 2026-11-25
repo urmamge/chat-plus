@@ -85,7 +85,9 @@ pub async fn serve(st: Arc<AppState>) {
             let _ = axum::serve(l, app).await;
         }
         Err(e) => {
-            *st.overlay_error.lock() = Some(format!("Overlay server couldn't use port {port}: {e}"));
+            // Chat+ and Stream Manager use the same port, so only one of them can run.
+            let hint = if e.kind() == std::io::ErrorKind::AddrInUse { " (is Chat+ or Stream Manager already running?)" } else { "" };
+            *st.overlay_error.lock() = Some(format!("Overlay server couldn't use port {port}: {e}{hint}"));
         }
     }
 }

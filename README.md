@@ -51,12 +51,24 @@ Paste the ID and secret in Settings → Accounts and click Sign in. Each sent me
 
 Settings → Overlay → Copy URL (for example `http://127.0.0.1:8787/overlay/main-stream`). In OBS, add a Browser Source with that URL. You can have several overlay profiles, for example one per scene layout.
 
+## Stream Manager
+
+> **Linux only for now.** Stream Manager has only been built and used on Linux (`scripts/install-linux.sh stream`). The Windows pieces (the NSIS installer with its extra "Chat+" Start menu entry) are written but have never been built or tested, so treat a Windows build as untested.
+
+Stream Manager is Chat+ plus a **Stream screen**: your stream's title, Twitch category and tags, and YouTube title, description and category, changed together from one place, with presets and live viewer counts for both. It's built from this same code (`npm run tauri:stream build`), and the Chat+ screen in it is plain Chat+.
+
+- Install one or the other, not both: they use the same overlay port and the same logins. On first start Stream Manager copies Chat+'s settings.
+- It adds a "Chat+" entry to the Start/app menu (the Chat+ screen) next to "Stream Manager" (the Stream screen).
+- Twitch needs one more permission (`channel:manage:broadcast`), so sign out of Twitch and in again once.
+- YouTube: streams started with a stream key are edited through the live broadcast, or before going live the upcoming one. Reading uses 1–3 API units, each update 50.
+- OBS plugin: `make EDITION=stream install` adds a "Chat+" dock and a "Stream" dock.
+
 ## Building
 
 Needs Node and Rust.
 
 - **Windows:** the `stable-x86_64-pc-windows-gnullvm` toolchain and llvm-mingw (see `.cargo/config.toml`). `npm run tauri` picks both up.
-- **Linux:** the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#linux) (WebKitGTK 4.1, etc.) plus libdbus for the keyring. On Arch/CachyOS: `sudo pacman -S --needed webkit2gtk-4.1 base-devel curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg dbus`. `scripts/install-linux.sh` builds and installs it to `~/.local` with a menu entry.
+- **Linux:** the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#linux) (WebKitGTK 4.1, etc.) plus libdbus for the keyring. On Arch/CachyOS: `sudo pacman -S --needed webkit2gtk-4.1 base-devel curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg dbus`. `scripts/install-linux.sh` builds and installs it to `~/.local` with a menu entry (`scripts/install-linux.sh stream` for Stream Manager).
 
 ```
 npm install

@@ -6,6 +6,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
 import { el, platformIcon } from "./render";
+import { STREAM } from "./edition";
 import { defaultOverlay, OverlayProfile, Platform, PLATFORMS, Settings, uid, withDefaults } from "./types";
 
 let S: Settings;
@@ -179,7 +180,7 @@ function generalPage() {
       "Chat",
       grid(
         num("Width of each chat (px)", () => g.chatWidth, (v) => (g.chatWidth = v), 240, 800, "Twitch's own chat is 340. Opening a split widens the window by this much."),
-        num("Text size (px)", () => g.fontSize, (v) => (g.fontSize = v), 10, 24),
+        num("Chat text size (px)", () => g.fontSize, (v) => (g.fontSize = v), 10, 24, STREAM ? "Only the chat; the Stream screen keeps its own size." : undefined),
       ),
       check("Show timestamps", () => g.timestamps, (v) => (g.timestamps = v)),
       check("Show 7TV, BTTV and FFZ emotes", () => g.thirdPartyEmotes, (v) => (g.thirdPartyEmotes = v)),

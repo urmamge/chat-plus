@@ -384,7 +384,7 @@ async fn token(st: &AppState) -> Result<String> {
     Ok(a.access.clone())
 }
 
-async fn api(st: &AppState, method: reqwest::Method, path: &str, query: &[(&str, &str)], body: Option<Value>) -> Result<Value> {
+pub(crate) async fn api(st: &AppState, method: reqwest::Method, path: &str, query: &[(&str, &str)], body: Option<Value>) -> Result<Value> {
     let tok = token(st).await?;
     let mut req = st.http.request(method, format!("https://www.googleapis.com/youtube/v3/{path}")).query(query).bearer_auth(tok);
     if let Some(b) = body {
@@ -409,6 +409,38 @@ async fn chat_id(st: &AppState, key: &str) -> Result<String> {
     let id = v["items"][0]["liveStreamingDetails"]["activeLiveChatId"].as_str().ok_or_else(|| anyhow!("This stream's chat isn't active"))?.to_string();
     st.youtube.chat_ids.write().insert(vid, id.clone());
     Ok(id)
+}
+
+/// Polls viewer counts for live YouTube chats while signed in. One `videos.list` call covers up to
+/// 50 streams and costs 1 of the 10,000 daily API units, so a minute's poll is cheap.
+pub async fn viewer_task(st: Arc<AppState>) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        if st.youtube.auth.lock().await.is_none() {
+            continue;
+        }
+        let live: Vec<(String, String)> = st.youtube.live.read().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        for chunk in live.chunks(50) {
+            let ids = chunk.iter().map(|(_, v)| v.as_str()).collect::<Vec<_>>().join(",");
+            let Ok(v) = api(&st, reqwest::Method::GET, "videos", &[("part", "liveStreamingDetails"), ("id", &ids)], None).await else { continue };
+            let mut counts = HashMap::new();
+            for it in v["items"].as_array().into_iter().flatten() {
+                let n = it["liveStreamingDetails"]["concurrentViewers"].as_str().and_then(|n| n.parse::<u64>().ok());
+                if let (Some(id), Some(n)) = (it["id"].as_str(), n) {
+                    counts.insert(id.to_string(), n);
+                }
+            }
+            for (key, vid) in chunk {
+                // Still the same stream (it may have ended while we were asking).
+                if st.youtube.live.read().get(key) != Some(vid) {
+                    continue;
+                }
+                if let Some(&n) = counts.get(vid) {
+                    st.emit(ChatEvent::Status { channel: key.clone(), state: "connected".into(), live: Some(true), viewers: Some(n), detail: None });
+                }
+            }
+        }
+    }
 }
 
 pub async fn send(st: &AppState, key: &str, text: &str) -> Result<()> {

@@ -15,7 +15,11 @@ use tauri::Emitter;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
+#[cfg(not(feature = "stream"))]
 const SCOPES: &str = "user:read:chat user:write:chat moderator:manage:banned_users moderator:manage:chat_messages channel:manage:moderators channel:manage:vips moderator:manage:chat_settings moderator:read:chatters";
+/// Stream Manager also edits the stream's title, category and tags.
+#[cfg(feature = "stream")]
+const SCOPES: &str = "user:read:chat user:write:chat moderator:manage:banned_users moderator:manage:chat_messages channel:manage:moderators channel:manage:vips moderator:manage:chat_settings moderator:read:chatters channel:manage:broadcast";
 
 pub enum IrcCmd {
     Join(String),
@@ -458,7 +462,7 @@ pub async fn helix(st: &AppState, method: reqwest::Method, path: &str, query: &[
         if !code.is_success() {
             let msg = v["message"].as_str().unwrap_or(code.as_str());
             if msg.to_lowercase().contains("missing scope") {
-                bail!("Chat+ needs a new Twitch permission for this. Sign out of Twitch and sign in again in Settings → Accounts");
+                bail!("This needs a new Twitch permission. Sign out of Twitch and sign in again in Settings → Accounts");
             }
             bail!("{msg}");
         }

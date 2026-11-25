@@ -9,6 +9,10 @@ edition = "2024"
 name = "chat_plus_lib"
 crate-type = ["rlib"]
 
+[features]
+# Stream Manager: Chat+ plus a Stream screen (title, category, tags, viewer counts).
+stream = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
