@@ -82,6 +82,18 @@ jobs:
           printf 'Twitch Client ID: %s\n' "$TWITCH" > client-ids.txt
         env:
           TWITCH: ${{ secrets.CHATPLUS_TWITCH_CLIENT_ID }}
+      # The installer bundles target/release/WebView2Loader.dll, which only exists after a
+      # build has run once; take it from the webview2-com-sys crate instead.
+      - name: WebView2Loader.dll
+        shell: bash
+        working-directory: src-tauri
+        run: |
+          cargo fetch
+          v=$(grep -A1 'name = "webview2-com-sys"' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          crate=$(find "${CARGO_HOME:-$HOME/.cargo}/registry/cache" -name "webview2-com-sys-$v.crate" | head -1)
+          mkdir -p target/release
+          tar xzf "$crate" -O "webview2-com-sys-$v/x64/WebView2Loader.dll" > target/release/WebView2Loader.dll
+          ls -l target/release/WebView2Loader.dll
       - run: npm ci
       - name: Chat+
         run: npm run tauri build
@@ -96,7 +108,7 @@ jobs:
     container: archlinux:latest
     steps:
       - name: Packages
-        run: pacman -Syu --noconfirm --needed base-devel pkgconf obs-studio qt6-base qt6-webengine
+        run: pacman -Syu --noconfirm --needed base-devel pkgconf obs-studio simde qt6-base qt6-webengine
       - uses: actions/checkout@v4
       - name: Build
         working-directory: obs-plugin
