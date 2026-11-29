@@ -482,12 +482,21 @@ function slug(name: string) {
   return S.overlays.some((o) => o.id === s) ? `${s}-${uid().slice(0, 4)}` : s;
 }
 
+const KOFI = "https://ko-fi.com/urmamge";
+
 function aboutPage() {
+  const kofi = el("button", "kofi", "Support on Ko-fi");
+  kofi.onclick = () => openUrl(KOFI);
   return [
     el("h1", "", "About Chat+"),
     para(STREAM
       ? `Stream Manager ${__APP_VERSION__} · Chat+ (Twitch and YouTube chat in one window, with a built-in OBS overlay) plus a Stream screen for your title, category and viewer counts.`
       : `Chat+ ${__APP_VERSION__} · Twitch and YouTube chat in one window, with a built-in OBS overlay.`),
+    section(
+      "Support " + (STREAM ? "Stream Manager" : "Chat+"),
+      para("It's free, and made in my spare time. If it's useful to you and you want to chip in, there's a Ko-fi."),
+      kofi,
+    ),
     section(
       "Credits",
       para(
@@ -533,6 +542,7 @@ export async function startSettings(initial: string) {
     };
     nav.append(b);
   }
+  nav.append(link("Support on Ko-fi", KOFI));
   content = el("div", "set-content");
   root.append(nav, content);
   show(initial);
