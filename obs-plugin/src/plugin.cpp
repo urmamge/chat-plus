@@ -8,6 +8,11 @@
 // http://127.0.0.1:<overlay port>/obs, in OBS's built-in browser (the same way OBS's own Twitch /
 // YouTube chat docks work). OBS turns its browser panels off when it runs natively on Wayland, so
 // there Qt WebEngine shows the page instead. Chat+ itself does the chat; see src-tauri/src/obs.rs.
+//
+// The chat dock also sizes itself like the Chat+ window does: wider for each chat opened side by
+// side and for the chatter list, narrower again when they close. Chat+ says what it's showing at
+// /obs-layout; the width of one chat is whatever you last dragged it to, saved in the plugin's
+// config folder (OBS's own dock layout wasn't keeping it).
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
@@ -15,7 +20,9 @@
 
 #include "browser-panel.hpp"
 
+#include <QDateTime>
 #include <QDir>
+#include <QDockWidget>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -30,6 +37,8 @@
 #include <string>
 #include <vector>
 
+#include <algorithm>
+#include <cstdlib>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -94,6 +103,47 @@ static bool port_open(int port)
 	return ok;
 }
 
+/// A GET to Chat+'s server; the body, or "" if it didn't answer quickly.
+static std::string http_get(int port, const char *path)
+{
+	int s = socket(AF_INET, SOCK_STREAM, 0);
+	if (s < 0)
+		return {};
+	timeval tv{0, 300000};
+	setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+	setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+	sockaddr_in a{};
+	a.sin_family = AF_INET;
+	a.sin_port = htons((uint16_t)port);
+	a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	std::string out;
+	if (::connect(s, (sockaddr *)&a, sizeof a) == 0) {
+		std::string req = std::string("GET ") + path + " HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n";
+		if (send(s, req.data(), req.size(), 0) == (ssize_t)req.size()) {
+			char buf[2048];
+			ssize_t n;
+			while ((n = recv(s, buf, sizeof buf, 0)) > 0 && out.size() < 65536)
+				out.append(buf, (size_t)n);
+		}
+	}
+	close(s);
+	size_t body = out.find("\r\n\r\n");
+	return body == std::string::npos ? std::string() : out.substr(body + 4);
+}
+
+static QString layout_file()
+{
+	char *dir = obs_module_config_path("");
+	if (dir) {
+		os_mkdirs(dir);
+		bfree(dir);
+	}
+	char *p = obs_module_config_path("layout.json");
+	QString f = QString::fromUtf8(p ? p : "");
+	bfree(p);
+	return f;
+}
+
 static void start_chatplus()
 {
 	// A second start hands over to a running Chat+ and does nothing with --obs, so this is safe.
@@ -125,6 +175,7 @@ public:
 	void shutdown()
 	{
 		timer.stop();
+		layoutTimer.stop();
 		if (browser)
 			browser->closeBrowser();
 		if (web)
@@ -146,6 +197,12 @@ private:
 		}
 		std::string url = "http://127.0.0.1:" + std::to_string(port) + page;
 		timer.stop();
+		if (page == "/obs") {
+			loadPerChat();
+			layoutTimer.setInterval(400);
+			connect(&layoutTimer, &QTimer::timeout, this, [this] { pollLayout(); });
+			layoutTimer.start();
+		}
 		layout->removeWidget(status);
 		status->hide();
 		if (QCef *cef = obs_browser_init_panel()) {
@@ -162,6 +219,99 @@ private:
 		web->setUrl(QUrl(QString::fromStdString(url)));
 		layout->addWidget(web);
 	}
+
+	// ---- sizing the dock to what Chat+ shows
+
+	QDockWidget *dockWidget()
+	{
+		for (QWidget *w = parentWidget(); w; w = w->parentWidget())
+			if (auto *d = qobject_cast<QDockWidget *>(w))
+				return d;
+		return nullptr;
+	}
+
+	void loadPerChat()
+	{
+		QFile f(layout_file());
+		if (f.open(QIODevice::ReadOnly)) {
+			int w = QJsonDocument::fromJson(f.readAll()).object().value("chatWidth").toInt(0);
+			if (w >= 150)
+				perChat = w;
+		}
+	}
+
+	void savePerChat()
+	{
+		QFile f(layout_file());
+		if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+			f.write(QJsonDocument(QJsonObject{{"chatWidth", perChat}}).toJson(QJsonDocument::Compact));
+	}
+
+	int wanted() const { return perChat * splits + (splits - 1) + extra; }
+
+	void applyWidth(QDockWidget *d)
+	{
+		int delta = wanted() - width();
+		if (std::abs(delta) < 2)
+			return;
+		if (d->isFloating())
+			d->resize(d->width() + delta, d->height());
+		else if (auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window()))
+			main->resizeDocks({d}, {d->width() + delta}, Qt::Horizontal);
+	}
+
+	void pollLayout()
+	{
+		QDockWidget *d = dockWidget();
+		if (!d || !d->isVisible())
+			return;
+		QJsonObject l = QJsonDocument::fromJson(QByteArray::fromStdString(http_get(chatplus_port(), "/obs-layout"))).object();
+		qint64 seq = (qint64)l.value("seq").toDouble(0);
+		if (seq <= 0)
+			return;
+		qint64 now = QDateTime::currentMSecsSinceEpoch();
+		if (seq != lastSeq) {
+			// Chat+ opened or closed a chat or the chatter list (or just started).
+			bool first = lastSeq == 0;
+			lastSeq = seq;
+			splits = std::max(1, l.value("splits").toInt(1));
+			extra = std::max(0, l.value("extra").toInt(0));
+			applyWidth(d);
+			settleAt = now + 1200;
+			settled = -1;
+			// OBS may still be laying out its window when Chat+ first answers: do it again shortly.
+			reapplyAt = first ? now + 2500 : 0;
+			return;
+		}
+		if (reapplyAt && now >= reapplyAt) {
+			reapplyAt = 0;
+			applyWidth(d);
+			settleAt = now + 1200;
+			settled = -1;
+			return;
+		}
+		if (now < settleAt)
+			return;
+		// Remember the width we ended up at; if it changes after that, you dragged it, and the
+		// new width (less any chatter list) becomes the width of one chat. Not taking the width
+		// we were given straight away means a squeezed dock (no room in OBS) isn't saved.
+		if (settled < 0) {
+			settled = width();
+			return;
+		}
+		if (std::abs(width() - settled) > 2) {
+			settled = width();
+			int per = (settled - extra - (splits - 1)) / splits;
+			if (per >= 150 && per != perChat) {
+				perChat = per;
+				savePerChat();
+			}
+		}
+	}
+
+	QTimer layoutTimer;
+	qint64 lastSeq = 0, settleAt = 0, reapplyAt = 0;
+	int settled = -1, splits = 1, extra = 0, perChat = 340;
 
 	std::string page;
 	QVBoxLayout *layout;

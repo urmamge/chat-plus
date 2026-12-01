@@ -14,20 +14,23 @@ use axum::Router;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{Emitter, Listener, Manager};
 use tokio::sync::{broadcast, mpsc};
 
 /// Events the interface listens to; each is forwarded to every OBS dock.
 const EVENTS: &[&str] = &[
     "chat", "accounts-changed", "settings-changed", "pinned", "overlay-clients",
-    "chatters-request", "chatter-mention", "chatters-show", "settings-page",
+    "usercard-request", "usercard-action", "settings-page",
 ];
 
 static EVENTS_TX: OnceLock<broadcast::Sender<String>> = OnceLock::new();
 static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
 /// Open OBS docks.
 pub static CLIENTS: AtomicUsize = AtomicUsize::new(0);
+/// What the Chat+ dock is showing, for the OBS plugin to size the dock by: a counter that goes up
+/// on each change, the number of chats side by side, and extra width (a chatter list beside them).
+static LAYOUT: Mutex<(u64, u32, u32)> = Mutex::new((0, 1, 0));
 
 /// Starts forwarding app events to OBS docks. Call once at startup.
 pub fn init(app: &tauri::AppHandle) {
@@ -46,6 +49,10 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/obs", get(|| async { crate::overlay::file("obs.html") }))
         .route("/icon.svg", get(|| async { crate::overlay::file("icon.svg") }))
         .route("/obs-ws", get(ws))
+        .route("/obs-layout", get(|| async {
+            let (seq, splits, extra) = *LAYOUT.lock().unwrap();
+            axum::Json(json!({ "seq": seq, "splits": splits, "extra": extra }))
+        }))
 }
 
 async fn ws(State(st): State<Arc<AppState>>, up: WebSocketUpgrade) -> Response {
@@ -133,9 +140,17 @@ async fn call(st: &Arc<AppState>, label: &str, cmd: &str, a: &Value) -> Result<V
             open_logs(s());
             Ok(Value::Null)
         }
-        // Settings and the chatter list open as normal Chat+ windows.
+        // Settings and user cards open as normal Chat+ windows.
         "open_window" => {
-            open_window(&st.app, &arg::<String>(a, "kind")?, arg(a, "page")?, arg(a, "keys")?, arg(a, "title")?);
+            open_window(&st.app, &arg::<String>(a, "kind")?, arg(a, "page")?, arg(a, "label")?, arg(a, "title")?);
+            Ok(Value::Null)
+        }
+        "obs_layout" => {
+            let (splits, extra): (u32, u32) = (arg(a, "splits")?, arg(a, "extra")?);
+            let mut l = LAYOUT.lock().unwrap();
+            if (l.1, l.2) != (splits, extra) || l.0 == 0 {
+                *l = (l.0 + 1, splits.max(1), extra);
+            }
             Ok(Value::Null)
         }
         "plugin:event|emit" | "plugin:event|emit_to" => {
@@ -175,8 +190,8 @@ async fn call(st: &Arc<AppState>, label: &str, cmd: &str, a: &Value) -> Result<V
     }
 }
 
-fn open_window(app: &tauri::AppHandle, kind: &str, page: Option<String>, keys: Option<Vec<String>>, title: Option<String>) {
-    let (label, url, title, w, h) = match kind {
+fn open_window(app: &tauri::AppHandle, kind: &str, page: Option<String>, label: Option<String>, title: Option<String>) {
+    let (label, url, title, w, h): (String, String, String, f64, f64) = match kind {
         "settings" => {
             if let Some(win) = app.get_webview_window("settings") {
                 let _ = win.unminimize();
@@ -187,44 +202,33 @@ fn open_window(app: &tauri::AppHandle, kind: &str, page: Option<String>, keys: O
                 return;
             }
             let hash = page.map(|p| format!("settings/{p}")).unwrap_or_else(|| "settings".into());
-            ("settings", format!("index.html#{hash}"), "Chat+ Settings".to_string(), 980.0, 780.0)
+            ("settings".into(), format!("index.html#{hash}"), "Chat+ Settings".to_string(), 980.0, 780.0)
         }
-        "chatters" => {
-            let keys = keys.unwrap_or_default();
-            let title = title.unwrap_or_else(|| "Chatters".into());
-            if let Some(win) = app.get_webview_window("chatters") {
-                let _ = app.emit("chatters-show", json!({ "keys": keys, "title": title }));
+        // `page` is the card's whole URL (index.html#usercard/…), `label` is card-<hash>.
+        "usercard" => {
+            let (Some(label), Some(url)) = (label, page) else { return };
+            if !label.starts_with("card-") || !label[5..].chars().all(|c| c.is_ascii_alphanumeric()) || !url.starts_with("index.html#usercard/") {
+                return;
+            }
+            if let Some(win) = app.get_webview_window(&label) {
+                let _ = win.unminimize();
                 let _ = win.set_focus();
                 return;
             }
-            let k = serde_json::to_string(&keys).unwrap_or_default();
-            let enc: String = url_escape(&k);
-            ("chatters", format!("index.html#chatters/{enc}"), title, 260.0, 700.0)
+            (label, url, title.unwrap_or_else(|| "User".into()), 380.0, 600.0)
         }
         _ => return,
     };
     let app = app.clone();
     // Windows must be built off the async runtime's worker on some platforms.
     let _ = app.clone().run_on_main_thread(move || {
-        if let Err(e) = tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::App(url.into()))
+        if let Err(e) = tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App(url.into()))
             .title(title)
             .inner_size(w, h)
-            .min_inner_size(200.0, 260.0)
+            .min_inner_size(300.0, 300.0)
             .build()
         {
             eprintln!("couldn't open the {label} window: {e}");
         }
     });
-}
-
-/// Same as JS encodeURIComponent for the characters a JSON key list can contain.
-fn url_escape(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => out.push(b as char),
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
 }

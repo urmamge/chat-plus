@@ -106,6 +106,8 @@ export interface Settings {
     thirdPartyEmotes: boolean;
     sendToAllByDefault: boolean;
     alwaysOnTop: boolean;
+    /** The chatter list opens beside the chats instead of in place of the chat it's for. */
+    chattersBeside: boolean;
   };
   highlights: {
     words: string;
@@ -164,7 +166,7 @@ export function defaultSettings(): Settings {
     version: 1,
     tabs: [],
     activeTab: "",
-    general: { chatWidth: 340, fontSize: 13, timestamps: true, logging: true, thirdPartyEmotes: true, sendToAllByDefault: true, alwaysOnTop: false },
+    general: { chatWidth: 340, fontSize: 13, timestamps: true, logging: true, thirdPartyEmotes: true, sendToAllByDefault: true, alwaysOnTop: false, chattersBeside: false },
     highlights: { words: "", firstTime: true, ignoredUsers: "", ignoredPhrases: "" },
     accounts: { twitchClientId: "", youtubeClientId: "", youtubeClientSecret: "" },
     overlays: [],

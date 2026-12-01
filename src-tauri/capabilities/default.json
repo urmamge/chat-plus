@@ -1,11 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main, settings, chatters, stream (Stream Manager) and docked (media player) windows",
+  "description": "Main, settings, user card, stream (Stream Manager) and docked (media player) windows",
   "windows": [
     "main",
     "settings",
-    "chatters",
+    "card-*",
     "stream",
     "dock-*"
   ],
@@ -21,6 +21,7 @@
     "core:window:allow-current-monitor",
     "core:window:allow-scale-factor",
     "core:window:allow-set-focus",
+    "core:window:allow-unminimize",
     "core:window:allow-close",
     "core:webview:allow-create-webview-window",
     "opener:default",

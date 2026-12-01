@@ -4,13 +4,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { currentMonitor, getCurrentWindow, LogicalPosition, LogicalSize } from "@tauri-apps/api/window";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { el, platformIcon, renderMessage, RenderOpts, time } from "./render";
+import { el, platformIcon, renderMessage, RenderOpts } from "./render";
 import {
   ChannelRef, channelKey, channelLabel, ChatEvent, ChatMessage, lines, parseChannel, Platform, PLATFORMS,
   Settings, Split, Tab, uid, withDefaults, defaultOverlay, RoomModes,
 } from "./types";
 import { STREAM } from "./edition";
 import { iconBtn, tbBrand, windowControls } from "./titlebar";
+import { ChattersPanel, chattersPanel, Person } from "./chatters";
+import { CardTarget, cardLabel } from "./usercard";
 
 type Accounts = { twitch: string | null; youtube: string | null };
 type Status = { state: string; live: boolean | null; viewers: number | null; detail: string | null };
@@ -57,6 +59,11 @@ const app = document.getElementById("app")!;
 let dock: ChannelRef | null = null;
 /** Running inside an OBS browser dock (obs.html), not a Chat+ window. */
 const obs = !!(window as unknown as { __CHATPLUS_OBS__?: boolean }).__CHATPLUS_OBS__;
+/** Tells the user card windows this page opened apart from other Chat+ pages (window, OBS dock). */
+const origin = uid();
+/** The open chatter list, and the split it was opened from. */
+let chPanel: { panel: ChattersPanel; splitId: string } | null = null;
+const CHATTERS_WIDTH = 260;
 let realTabs: Tab[] = [];
 let realActive = "";
 
@@ -137,6 +144,7 @@ function onMessage(m: ChatMessage) {
     c.set(m.author.login.toLowerCase(), m.author.display);
     if (c.size > 400) c.delete(c.keys().next().value!);
   }
+  chPanel?.panel.onMessage(m);
   let shown = false;
   for (const v of views) if (v.keys.has(m.channel)) {
     append(v, m);
@@ -313,7 +321,9 @@ function renderHeader(v: SplitView) {
     if (active.length) b.classList.add("on");
     h.append(b);
   }
-  h.append(iconBtn("users", "Chatter list", () => openChatters(v)));
+  const users = iconBtn("users", chPanel?.splitId === v.split.id ? "Close the chatter list" : "Chatter list", () => openChatters(v));
+  if (chPanel?.splitId === v.split.id) users.classList.add("on");
+  h.append(users);
   if (dock) {
     h.append(iconBtn("close", "Close chat", () => invoke("dock_close")));
     return;
@@ -702,9 +712,6 @@ function pin(m: ChatMessage | null) {
   invoke("pin_message", { msg: m });
 }
 
-const TIMEOUTS: [string, number][] = [
-  ["1m", 60], ["5m", 300], ["10m", 600], ["30m", 1800], ["1h", 3600], ["3h", 10800], ["1d", 86400], ["3d", 259200], ["1w", 604800],
-];
 
 function duration(secs: number): string {
   const units: [number, string][] = [[604800, "w"], [86400, "d"], [3600, "h"], [60, "m"], [1, "s"]];
@@ -725,122 +732,51 @@ function modAction(v: SplitView, m: ChatMessage, action: string, seconds?: numbe
     .catch((e) => localNote(v, String(e)));
 }
 
-async function userCard(v: SplitView, m: ChatMessage) {
+/** Opens the person's card in its own window, or brings their open one to the front. */
+async function userCard(_v: SplitView, m: ChatMessage) {
   closePopups();
-  const back = el("div", "backdrop");
-  back.onclick = closePopups;
-  const card = el("div", "popup card");
-  const head = el("div", "card-head");
-  const avatar = el("div", "avatar");
-  const info = el("div", "card-info");
-  const nameRow = el("div", "card-name");
-  nameRow.append(platformIcon(m.platform));
-  const nm = el("strong", "", m.author.display);
-  nm.style.color = renderMessage(m, opts()).querySelector<HTMLElement>(".name")?.style.color ?? "";
-  nameRow.append(nm);
-  const meta = el("div", "muted", m.platform === "youtube" ? "YouTube channel" : "");
-  info.append(nameRow, meta);
-  const close = el("button", "icon-btn", "×");
-  close.setAttribute("aria-label", "Close");
-  close.onclick = closePopups;
-  head.append(avatar, info, close);
-  card.append(head);
-
-  if (m.platform === "twitch" && accounts.twitch) {
-    invoke<{ createdAt?: string; avatar?: string }>("user_info", { channel: m.channel, userId: m.author.id })
-      .then((u) => {
-        if (u.avatar) avatar.style.backgroundImage = `url(${u.avatar})`;
-        if (u.createdAt) meta.textContent = `Account created ${new Date(u.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`;
-      })
-      .catch(() => {});
-  }
-
-  if (canModerate(m)) {
-    // Three groups, no titles: delete / timeouts and bans / mod and VIP.
-    const group = (cls: string) => {
-      const g = el("div", `mod-group ${cls}`);
-      card.append(g);
-      return (label: string, fn: () => void, extra = "") => {
-        const x = el("button", extra, label);
-        x.onclick = fn;
-        g.append(x);
-        return x;
-      };
-    };
-    const del = group("mod-delete");
-    del("Delete message", () => modAction(v, m, "delete")).disabled = !!m.deleted;
-
-    const time = group("mod-time");
-    for (const [l, s] of TIMEOUTS) time(l, () => modAction(v, m, "timeout", s));
-    const custom = el("div", "mod-custom");
-    const amount = el("input");
-    amount.type = "number";
-    amount.min = "1";
-    amount.value = "15";
-    amount.setAttribute("aria-label", "Custom timeout length");
-    const unit = el("select");
-    unit.setAttribute("aria-label", "Custom timeout unit");
-    for (const [label, secs] of [["seconds", 1], ["minutes", 60], ["hours", 3600], ["days", 86400]] as const) {
-      unit.append(Object.assign(el("option", "", label), { value: String(secs) }));
-    }
-    unit.value = "60";
-    const go = el("button", "", "Time out");
-    go.onclick = () => {
-      const secs = Math.round(Number(amount.value) * Number(unit.value));
-      if (!(secs > 0)) return;
-      modAction(v, m, "timeout", secs);
-    };
-    amount.onkeydown = (e) => {
-      if (e.key === "Enter") go.click();
-    };
-    custom.append(amount, unit, go);
-    const bans = el("div", "mod-bans");
-    const ban = el("button", "danger", "Ban");
-    ban.onclick = () => modAction(v, m, "ban");
-    const unban = el("button", "", "Unban");
-    unban.onclick = () => modAction(v, m, "unban");
-    bans.append(ban, unban);
-    card.querySelector(".mod-time")!.append(custom, bans);
-
-    const roles = group("mod-roles");
-    roles("Mod", () => modAction(v, m, "mod"));
-    roles("Unmod", () => modAction(v, m, "unmod"));
-    if (m.platform === "twitch") {
-      roles("VIP", () => modAction(v, m, "vip"));
-      roles("Unvip", () => modAction(v, m, "unvip"));
-    }
-  }
-
-  const actions = el("div", "card-actions");
-  const a = (label: string, fn: () => void, cls = "") => {
-    const x = el("button", cls, label);
-    x.onclick = () => {
-      closePopups();
-      fn();
-    };
-    actions.append(x);
+  if (!m.author.id) return;
+  const label = cardLabel(m.channel, m.author.id);
+  const t: CardTarget = {
+    origin, channel: m.channel, userId: m.author.id, login: m.author.login, display: m.author.display, platform: m.platform, msgId: m.id,
+    color: renderMessage(m, opts()).querySelector<HTMLElement>(".name")?.style.color ?? "",
   };
-  a("Reply", () => setReply(v, m));
-  a("Mention", () => insertText(v, `@${m.author.display.replace(/^@/, "")} `));
-  a("Ignore", () => {
-    S.highlights.ignoredUsers = [S.highlights.ignoredUsers, m.author.login].filter(Boolean).join("\n");
-    save();
-  });
-  a(pinned?.id === m.id ? "Remove from stream" : "Show on stream", () => pin(pinned?.id === m.id ? null : m), "accent");
-  card.append(actions);
-
-  card.append(el("div", "muted section", "Recent messages in this channel"));
-  const recent = el("div", "recent");
-  const mine = (buffers.get(m.channel) ?? []).filter((x) => x.author.id === m.author.id).slice(-20);
-  for (const x of mine) {
-    const row = el("div", "recent-row");
-    row.append(el("span", "ts", time(x.ts)), " ", x.text);
-    if (x.deleted) row.classList.add("deleted");
-    recent.append(row);
+  const url = `index.html#usercard/${encodeURIComponent(JSON.stringify(t))}`;
+  const title = `${m.author.display} · ${m.channel.slice(m.channel.indexOf(":") + 1)}`;
+  if (obs) return void invoke("open_window", { kind: "usercard", label, page: url, title });
+  const existing = await WebviewWindow.getByLabel(label);
+  if (existing) {
+    await existing.unminimize();
+    await existing.setFocus();
+    return;
   }
-  card.append(recent);
-  document.body.append(back, card);
-  recent.scrollTop = recent.scrollHeight;
+  // Beside the chat window, on whichever side has room.
+  const w = getCurrentWindow();
+  const sf = await w.scaleFactor();
+  const pos = (await w.outerPosition()).toLogical(sf);
+  const size = (await w.outerSize()).toLogical(sf);
+  const width = 380, height = Math.min(640, Math.max(420, size.height));
+  let x = pos.x + size.width;
+  const mon = await currentMonitor();
+  if (mon && x + width > (mon.position.x + mon.size.width) / mon.scaleFactor) x = Math.max(mon.position.x / mon.scaleFactor, pos.x - width);
+  new WebviewWindow(label, { url, title, width, height, x, y: pos.y, minWidth: 300, minHeight: 300, alwaysOnTop: S.general.alwaysOnTop });
+}
+
+/** A card window's Reply / Mention / Ignore, done in the chat that opened it. */
+function cardAction(p: { origin: string; action: string; channel: string; msgId: string; login: string; display: string }) {
+  if (p.origin !== origin) return;
+  if (p.action === "ignore") {
+    S.highlights.ignoredUsers = [S.highlights.ignoredUsers, p.login].filter(Boolean).join("\n");
+    save();
+    renderAll();
+    return;
+  }
+  const v = focused?.keys.has(p.channel) ? focused : views.find((x) => x.keys.has(p.channel));
+  if (!v) return;
+  const m = byId.get(p.msgId);
+  if (p.action === "reply" && m) setReply(v, m);
+  else insertText(v, `@${p.display.replace(/^@/, "")} `);
+  v.input.focus();
 }
 
 // ---------------------------------------------------------------- channel dialog (new tab / split / edit)
@@ -1112,20 +1048,56 @@ function renderAll() {
     for (const v of views) toBottom(v);
     focused = views[0] ?? null;
   }
+  placeChatters();
   renderStatusBar();
-  if (!dock && !obs) fitWindow();
+  fitWindow();
 }
 
-let lastFit = 0;
+const chattersMode = () => (!dock && S.general.chattersBeside ? "beside" : "replace");
+
+/** Puts the open chatter list beside the chats, or in place of its own chat. */
+function placeChatters() {
+  if (!chPanel) return;
+  const v = views.find((x) => x.split.id === chPanel!.splitId);
+  if (!v) return closeChatters();
+  chPanel.panel.setMode(chattersMode());
+  if (chattersMode() === "replace") {
+    v.root.hidden = true;
+    v.root.after(chPanel.panel.root);
+  } else {
+    splitsEl.append(chPanel.panel.root);
+  }
+}
+
+function closeChatters() {
+  if (!chPanel) return;
+  const v = views.find((x) => x.split.id === chPanel!.splitId);
+  chPanel.panel.destroy();
+  chPanel = null;
+  if (v) {
+    v.root.hidden = false;
+    toBottom(v);
+    v.input.focus();
+  }
+  for (const x of views) renderHeader(x);
+  fitWindow();
+}
+
+let lastFit = "";
+/** Widens or narrows the window for its splits (and a chatter list beside them). In OBS the
+ *  plugin does the resizing, so tell it what's showing. */
 async function fitWindow() {
+  if (dock) return;
+  const n = Math.max(1, activeTab()?.splits.length ?? 1);
+  const extra = chPanel && chattersMode() === "beside" ? CHATTERS_WIDTH + 1 : 0;
+  if (obs) return void invoke("obs_layout", { splits: n, extra });
   const w = getCurrentWindow();
   try {
     if (await w.isMaximized()) return;
-    const n = Math.max(1, activeTab()?.splits.length ?? 1);
-    if (n === lastFit && S.general.chatWidth === lastWidth) return;
-    lastFit = n;
-    lastWidth = S.general.chatWidth;
-    const width = n * S.general.chatWidth + (n - 1);
+    const fit = `${n}/${extra}/${S.general.chatWidth}`;
+    if (fit === lastFit) return;
+    lastFit = fit;
+    const width = n * S.general.chatWidth + (n - 1) + extra;
     const sf = await w.scaleFactor();
     const size = (await w.innerSize()).toLogical(sf);
     if (Math.abs(size.width - width) < 2) return;
@@ -1141,48 +1113,49 @@ async function fitWindow() {
     console.error(e);
   }
 }
-let lastWidth = 0;
 
-/** Opens the chatter list beside the main window (or points the open one at this chat). */
-async function openChatters(v: SplitView) {
+/** Opens the chatter list for this chat, or closes it if it's already showing this chat's. */
+function openChatters(v: SplitView) {
   const keys = [...v.keys];
-  const title = `Chatters · ${splitTitle(v.split)}`;
-  if (obs) return void invoke("open_window", { kind: "chatters", keys, title });
-  const existing = await WebviewWindow.getByLabel("chatters");
-  if (existing) {
-    await emit("chatters-show", { keys, title });
-    await existing.setFocus();
-    return;
+  const title = splitTitle(v.split);
+  if (chPanel?.splitId === v.split.id) return closeChatters();
+  if (chPanel) {
+    const old = views.find((x) => x.split.id === chPanel!.splitId);
+    if (old) old.root.hidden = false;
+    chPanel.splitId = v.split.id;
+    chPanel.panel.show(keys, title);
+  } else {
+    chPanel = {
+      splitId: v.split.id,
+      panel: chattersPanel(keys, title, chattersMode(), {
+        seen: seenChatters,
+        mention: (k, name) => {
+          const target = views.find((x) => k.some((key) => x.keys.has(key)));
+          if (target) insertText(target, `@${name} `);
+        },
+        toggleMode: () => {
+          if (dock) return;
+          S.general.chattersBeside = !S.general.chattersBeside;
+          save();
+          const pv = views.find((x) => x.split.id === chPanel?.splitId);
+          if (pv) pv.root.hidden = false;
+          placeChatters();
+          fitWindow();
+        },
+        close: closeChatters,
+      }),
+    };
   }
-  const w = getCurrentWindow();
-  const sf = await w.scaleFactor();
-  const pos = (await w.outerPosition()).toLogical(sf);
-  const size = (await w.outerSize()).toLogical(sf);
-  const width = 260;
-  let x = pos.x + size.width;
-  const mon = await currentMonitor();
-  if (mon) {
-    const right = (mon.position.x + mon.size.width) / mon.scaleFactor;
-    if (x + width > right) x = Math.max(mon.position.x / mon.scaleFactor, pos.x - width);
-  }
-  new WebviewWindow("chatters", {
-    url: `index.html#chatters/${encodeURIComponent(JSON.stringify(keys))}`,
-    title,
-    width,
-    height: size.height,
-    x,
-    y: pos.y,
-    minWidth: 200,
-    minHeight: 260,
-    alwaysOnTop: S.general.alwaysOnTop,
-  });
+  placeChatters();
+  for (const x of views) renderHeader(x);
+  fitWindow();
 }
 
 /** Everyone seen chatting in these channels, with their roles, for the chatter list. */
 function seenChatters(keys: string[]) {
-  const out: Record<string, unknown[]> = {};
+  const out: Record<string, Person[]> = {};
   for (const k of keys) {
-    const people = new Map<string, unknown>();
+    const people = new Map<string, Person>();
     for (const m of buffers.get(k) ?? []) {
       const a = m.author;
       if (!a.display || m.kind === "system") continue;
@@ -1313,10 +1286,12 @@ export async function startApp(dockKey?: string) {
     pinned = e.payload;
     renderStatusBar();
   });
-  await listen<string[]>("chatters-request", (e) => emit("chatters-seen", seenChatters(e.payload)));
-  await listen<{ keys: string[]; name: string }>("chatter-mention", (e) => {
-    const v = views.find((x) => e.payload.keys.some((k) => x.keys.has(k)));
-    if (v) insertText(v, `@${e.payload.name} `);
+  await listen<{ origin: string; to: string; channel: string; userId: string }>("usercard-request", (e) => {
+    const p = e.payload;
+    if (p.origin !== origin) return;
+    const messages = (buffers.get(p.channel) ?? []).filter((m) => m.author.id === p.userId && m.kind !== "system");
+    emit("usercard-data", { to: p.to, messages });
   });
+  await listen<Parameters<typeof cardAction>[0]>("usercard-action", (e) => cardAction(e.payload));
   document.addEventListener("keydown", onKey);
 }
