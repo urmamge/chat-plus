@@ -32,7 +32,8 @@ jobs:
       # Same as a release: the Twitch app built in, no Google app. Pull requests from forks
       # don't get the secret, so their builds just have no built-in Twitch app.
       - name: Twitch app
-        run: printf 'Twitch Client ID: %s\n' "$TWITCH" > client-ids.txt
+        run: |
+          printf 'Twitch Client ID: %s\n' "$TWITCH" > client-ids.txt
         env:
           TWITCH: ${{ secrets.CHATPLUS_TWITCH_CLIENT_ID }}
       - run: npm ci
@@ -71,7 +72,8 @@ jobs:
           "LLVM_MINGW=$env:RUNNER_TEMP\$name" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Twitch app
         shell: bash
-        run: printf 'Twitch Client ID: %s\n' "$TWITCH" > client-ids.txt
+        run: |
+          printf 'Twitch Client ID: %s\n' "$TWITCH" > client-ids.txt
         env:
           TWITCH: ${{ secrets.CHATPLUS_TWITCH_CLIENT_ID }}
       # See release.yml: the installer needs WebView2Loader.dll before the first build.
