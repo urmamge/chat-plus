@@ -138,7 +138,7 @@ fn dock_close(st: St, window: tauri::WebviewWindow) {
 async fn get_accounts(st: St<'_>) -> Result<Value, String> {
     let t = st.twitch.auth.lock().await.as_ref().map(|a| a.login.clone());
     let y = st.youtube.auth.lock().await.as_ref().map(|a| a.name.clone());
-    Ok(json!({ "twitch": t, "youtube": y }))
+    Ok(json!({ "twitch": t, "youtube": y, "saveError": secrets::save_error() }))
 }
 
 /// Client IDs built into this copy of Chat+ (from client-ids.txt at build time).
@@ -167,9 +167,10 @@ async fn twitch_login(st: St<'_>, client_id: Option<String>) -> Result<Value, St
 
 #[tauri::command]
 async fn youtube_login(st: St<'_>) -> Result<(), String> {
-    let r = youtube::login(st.inner().clone()).await.map_err(err);
+    youtube::login(st.inner().clone()).await.map_err(err)?;
+    // Only on success: the Accounts page redraws on this, which would wipe the error text.
     let _ = st.app.emit("accounts-changed", ());
-    r
+    Ok(())
 }
 
 #[tauri::command]

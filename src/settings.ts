@@ -10,7 +10,7 @@ import { STREAM } from "./edition";
 import { defaultOverlay, OverlayProfile, Platform, PLATFORMS, Settings, uid, withDefaults } from "./types";
 
 let S: Settings;
-let accounts: { twitch: string | null; youtube: string | null } = { twitch: null, youtube: null };
+let accounts: { twitch: string | null; youtube: string | null; saveError?: string | null } = { twitch: null, youtube: null };
 /** Whether this build has Chat+'s own Twitch/Google app IDs built in. */
 let builtin = { twitch: false, youtube: false };
 let page = "general";
@@ -235,9 +235,14 @@ function accountsPage() {
     }
     return box;
   };
+  const isWin = navigator.userAgent.includes("Windows");
+  const saveWarn = accounts.saveError
+    ? [el("div", "warn", `Couldn't save your login to ${isWin ? "Windows Credential Manager" : "the system keyring"} (${accounts.saveError}), so it only lasts until Chat+ closes.${isWin ? "" : " Make sure KWallet or GNOME Keyring is installed and running, then sign in again."}`)]
+    : [];
   return [
     el("h1", "", "Accounts"),
-    para("Reading chat never needs an account. Sign in only where you want to send messages or moderate. Logins are stored in " + (navigator.userAgent.includes("Windows") ? "Windows Credential Manager" : "your system keyring") + ", not in the settings file."),
+    ...saveWarn,
+    para("Reading chat never needs an account. Sign in only where you want to send messages or moderate. Logins are stored in " + (isWin ? "Windows Credential Manager" : "your system keyring") + ", not in the settings file."),
     builtin.twitch
       ? section("Twitch", status("twitch"), para("Click Sign in, then approve Chat+ on the Twitch page that opens."))
       : section(

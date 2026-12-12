@@ -614,7 +614,7 @@ function findUser(channel: string, name: string): ChatMessage | undefined {
 const COMMANDS: Record<string, string> = { ban: "ban", unban: "unban", timeout: "timeout", mod: "mod", unmod: "unmod", vip: "vip", unvip: "unvip" };
 
 function sendTargets(v: SplitView): string[] {
-  if (v.reply) return [v.reply.channel];
+  if (v.reply) return signedIn(v.reply.platform) ? [v.reply.channel] : [];
   const all = v.split.channels.filter((c) => signedIn(c.platform)).map(channelKey);
   return v.split.channels.length === 1 ? all : all.filter((k) => v.targets.has(k));
 }
@@ -654,16 +654,24 @@ async function send(v: SplitView) {
   v.histIdx = -1;
   v.input.value = "";
   setReply(v, null);
-  await Promise.all(
+  const sent = await Promise.all(
     targets.map((channel) =>
       invoke("send_message", {
         channel,
         text,
         replyTo: reply && reply.platform === "twitch" ? reply.id : null,
         replyAuthor: reply ? reply.author.display : null,
-      }).catch((e) => localNote(v, `${PLATFORMS[channel.split(":")[0] as Platform].label}: ${e}`)),
+      }).then(
+        () => true,
+        (e) => (localNote(v, `${PLATFORMS[channel.split(":")[0] as Platform].label}: ${e}`), false),
+      ),
     ),
   );
+  // Nothing went anywhere: give the text (and the reply) back rather than losing it.
+  if (!sent.some(Boolean) && !v.input.value) {
+    v.input.value = text;
+    setReply(v, reply);
+  }
 }
 
 // ---------------------------------------------------------------- menus, user card, pinning
