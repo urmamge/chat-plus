@@ -1187,11 +1187,13 @@ export async function openSettings(page?: string) {
   }
   new WebviewWindow("settings", {
     url: `index.html#settings${page ? "/" + page : ""}`,
-    title: "Chat+ Settings",
+    title: STREAM ? "Stream Manager Settings" : "Chat+ Settings",
     width: 980,
     height: 780,
     minWidth: 640,
     minHeight: 480,
+    // Like user cards: with the pin on, Settings would otherwise open behind the chat.
+    alwaysOnTop: S.general.alwaysOnTop,
   });
 }
 

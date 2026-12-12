@@ -202,7 +202,7 @@ fn open_window(app: &tauri::AppHandle, kind: &str, page: Option<String>, label: 
                 return;
             }
             let hash = page.map(|p| format!("settings/{p}")).unwrap_or_else(|| "settings".into());
-            ("settings".into(), format!("index.html#{hash}"), "Chat+ Settings".to_string(), 980.0, 780.0)
+            ("settings".into(), format!("index.html#{hash}"), if cfg!(feature = "stream") { "Stream Manager Settings" } else { "Chat+ Settings" }.to_string(), 980.0, 780.0)
         }
         // `page` is the card's whole URL (index.html#usercard/…), `label` is card-<hash>.
         "usercard" => {

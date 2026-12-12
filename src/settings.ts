@@ -493,7 +493,7 @@ function aboutPage() {
   const kofi = el("button", "kofi", "Support on Ko-fi");
   kofi.onclick = () => openUrl(KOFI);
   return [
-    el("h1", "", "About Chat+"),
+    el("h1", "", STREAM ? "About Stream Manager" : "About Chat+"),
     para(STREAM
       ? `Stream Manager ${__APP_VERSION__} · Chat+ (Twitch and YouTube chat in one window, with a built-in OBS overlay) plus a Stream screen for your title, category and viewer counts.`
       : `Chat+ ${__APP_VERSION__} · Twitch and YouTube chat in one window, with a built-in OBS overlay.`),
