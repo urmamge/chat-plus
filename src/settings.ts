@@ -290,7 +290,7 @@ function highlightsPage() {
     ),
     section(
       "Ignores",
-      area("Ignored users (one per line)", () => h.ignoredUsers, (v) => (h.ignoredUsers = v)),
+      area("Ignored users (one per line)", () => h.ignoredUsers, (v) => (h.ignoredUsers = v), "Hidden on the overlay too."),
       area("Hide messages containing (one per line)", () => h.ignoredPhrases, (v) => (h.ignoredPhrases = v)),
     ),
   ];

@@ -58,6 +58,7 @@ Ids don't change once they're added, so old test reports still line up.
 | | [overlay-preview](#overlay-preview) | Live preview follows the style options | ✓ | ✓ |
 | | [overlay-profiles](#overlay-profiles) | New, rename and delete overlay profiles | ✓ | ✓ |
 | | [overlay-shows-chat](#overlay-shows-chat) | Chat from the chosen tab reaches the overlay | ✓ | ✓ |
+| | [overlay-hides-ignored](#overlay-hides-ignored) | Ignored users stay off the overlay | ✓ | ✓ |
 | | [overlay-port-taken](#overlay-port-taken) | Port 8787 already in use is explained, not silent | ✓ | ✓ |
 | | [show-on-stream](#show-on-stream) | Right-click → Show on stream pins it, Unpin clears it | ✓ | ✓ |
 | Stream Manager | [sm-opens-stream-screen](#sm-opens-stream-screen) | Starts on the Stream screen, the chat button opens Chat+ | ✓ | ✓ |
@@ -379,6 +380,12 @@ is greyed out when there's only one profile.
 **Steps:** overlay profile pointing at a live tab, URL open in a browser.
 
 **Expected:** new chat messages appear on the overlay page.
+
+### overlay-hides-ignored
+**Steps:** overlay open (or the live preview), then ignore someone who's chatting, from their user
+card or Settings → Highlights & ignores.
+
+**Expected:** their new messages stop showing on the overlay, same as in the chat.
 
 ### overlay-port-taken
 **Steps:** something else listening on 127.0.0.1:8787 (e.g. `python -m http.server 8787 --bind
