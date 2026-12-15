@@ -13,7 +13,6 @@ use sha2::Digest;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri_plugin_opener::OpenerExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
@@ -309,7 +308,7 @@ pub async fn login(st: Arc<AppState>) -> Result<()> {
             ("state", state.as_str()),
         ],
     )?;
-    st.app.opener().open_url(url.as_str(), None::<&str>)?;
+    crate::open_external(url.as_str()).map_err(|e| anyhow!(e))?;
 
     let code = tokio::time::timeout(Duration::from_secs(300), async {
         loop {

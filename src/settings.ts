@@ -3,7 +3,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
 import { el, platformIcon } from "./render";
 import { STREAM } from "./edition";
@@ -132,7 +131,7 @@ function link(label: string, url: string) {
   a.href = url;
   a.onclick = (e) => {
     e.preventDefault();
-    openUrl(url);
+    invoke("open_link", { url });
   };
   return a;
 }
@@ -491,7 +490,7 @@ const KOFI = "https://ko-fi.com/urmamge";
 
 function aboutPage() {
   const kofi = el("button", "kofi", "Support on Ko-fi");
-  kofi.onclick = () => openUrl(KOFI);
+  kofi.onclick = () => invoke("open_link", { url: KOFI });
   return [
     el("h1", "", STREAM ? "About Stream Manager" : "About Chat+"),
     para(STREAM

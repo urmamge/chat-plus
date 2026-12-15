@@ -158,11 +158,8 @@ async fn call(st: &Arc<AppState>, label: &str, cmd: &str, a: &Value) -> Result<V
             st.app.emit(&event, a.get("payload").cloned().unwrap_or(Value::Null)).map_err(err)?;
             Ok(Value::Null)
         }
-        "plugin:opener|open_url" => {
-            let url: String = arg(a, "url")?;
-            if url.starts_with("https://") || url.starts_with("http://") {
-                st.app.opener().open_url(url, None::<&str>).map_err(err)?;
-            }
+        "plugin:opener|open_url" | "open_link" => {
+            open_link(arg(a, "url")?)?;
             Ok(Value::Null)
         }
         "show_window" => {

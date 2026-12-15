@@ -18,7 +18,6 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_opener::OpenerExt;
 use tokio::sync::broadcast;
 
 pub struct AppState {
@@ -160,7 +159,7 @@ async fn twitch_login(st: St<'_>, client_id: Option<String>) -> Result<Value, St
     }
     let out = twitch::login_start(st.inner().clone(), client_id).await.map_err(err)?;
     if let Some(uri) = out["uri"].as_str() {
-        let _ = st.app.opener().open_url(uri, None::<&str>);
+        let _ = open_external(uri);
     }
     Ok(out)
 }
@@ -288,7 +287,49 @@ fn show_window(st: St, kind: String) {
 #[tauri::command]
 fn open_logs(st: St) {
     let _ = std::fs::create_dir_all(&st.logs_dir);
-    let _ = st.app.opener().open_path(st.logs_dir.to_string_lossy(), None::<&str>);
+    let _ = open_external(&st.logs_dir.to_string_lossy());
+}
+
+/// Links in chat and in Settings. Only web links, nothing local.
+#[tauri::command]
+fn open_link(url: String) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("not a web link".into());
+    }
+    open_external(&url)
+}
+
+/// Opens a link or folder in the user's browser or file manager.
+///
+/// Inside the AppImage, LD_LIBRARY_PATH (and a few GTK/XDG paths) point at the libraries bundled
+/// with Chat+. xdg-open hands those on, so e.g. Dolphin picks up the AppImage's older liblzma and
+/// won't start. Anything under the AppImage's folder is taken back out first.
+pub(crate) fn open_external(target: &str) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if let Some(appdir) = std::env::var_os("APPDIR") {
+        let appdir = appdir.to_string_lossy().into_owned();
+        let mut cmd = std::process::Command::new("xdg-open");
+        cmd.arg(target)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        for (k, v) in std::env::vars_os() {
+            let v = v.to_string_lossy();
+            if !v.contains(&appdir) {
+                continue;
+            }
+            let kept: Vec<&str> = v.split(':').filter(|p| !p.is_empty() && !p.starts_with(&appdir)).collect();
+            if kept.is_empty() {
+                cmd.env_remove(&k);
+            } else {
+                cmd.env(&k, kept.join(":"));
+            }
+        }
+        let mut child = cmd.spawn().map_err(err)?;
+        std::thread::spawn(move || child.wait());
+        return Ok(());
+    }
+    tauri_plugin_opener::open_url(target, None::<&str>).map_err(err)
 }
 
 // ---------------------------------------------------------------- background tasks
@@ -404,6 +445,7 @@ macro_rules! handlers {
             twitch_needs_relogin,
             overlay_info,
             open_logs,
+            open_link,
             dock_close,
             show_window,
             $($extra),*
@@ -458,7 +500,6 @@ pub fn run() {
                 show_start(app, &argv);
             }
         }))
-        .plugin(tauri_plugin_opener::init())
         // Starting with the computer opens the Chat+ screen in both apps.
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
