@@ -929,12 +929,16 @@ function renderTitleBar() {
 }
 
 
+/** A tab name is being edited: re-rendering the tab bar would throw the text box away. */
+let renaming = false;
+
 function renderTabs() {
-  if (dock) return;
+  if (dock || renaming) return;
   tabBar.replaceChildren();
   const active = activeTab();
   for (const t of S.tabs) {
     const b = el("button", `tab${t.id === active?.id ? " active" : ""}`);
+    b.dataset.tab = t.id;
     const platforms = [...new Set(t.splits.flatMap((s) => s.channels.map((c) => c.platform)))];
     const icons = el("span", "tab-icons");
     for (const p of platforms) icons.append(platformIcon(p));
@@ -968,13 +972,37 @@ function renderTabs() {
   renderTitleBar();
 }
 
+/** The tab turns into a text box: Enter or clicking away saves, Esc cancels. (window.prompt
+ * shows its box in the Linux AppImage but never hands the name back.) */
 function renameTab(t: Tab) {
-  const name = window.prompt("Tab name", t.name);
-  if (name?.trim()) {
-    t.name = name.trim();
-    save();
+  // Looked up again because the first click of a double-click can redraw the tab bar.
+  const b = tabBar.querySelector(`[data-tab="${CSS.escape(t.id)}"]`);
+  if (!b) return;
+  const input = el("input", "tab tab-rename");
+  input.value = t.name;
+  input.setAttribute("aria-label", "Tab name");
+  let done = false;
+  const finish = (keep: boolean) => {
+    if (done) return;
+    done = true;
+    renaming = false;
+    const name = input.value.trim();
+    if (keep && name && name !== t.name) {
+      t.name = name;
+      save();
+    }
     renderTabs();
-  }
+  };
+  input.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") finish(true);
+    else if (e.key === "Escape") finish(false);
+  };
+  input.onblur = () => finish(true);
+  renaming = true;
+  b.replaceWith(input);
+  input.focus();
+  input.select();
 }
 
 function closeTab(t: Tab) {

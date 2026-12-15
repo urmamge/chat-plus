@@ -51,6 +51,7 @@ a { color: var(--accent-text); }
 .tab-icons { display: flex; gap: 3px; }
 .tab-icons .pi, .chip .pi { width: 14px; height: 14px; }
 .tab.add { padding: 5px 9px; font-size: 14px; }
+.tab-rename { width: 12ch; font: inherit; color: #fafafa; background: var(--bg); border-color: var(--line); outline: none; }
 .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--red); flex: none; }
 .unread { background: var(--line-2); color: var(--text); font-size: 11px; padding: 0 6px; border-radius: 8px; }
 
