@@ -988,8 +988,11 @@ function renameTab(t: Tab) {
     done = true;
     renaming = false;
     const name = input.value.trim();
-    if (keep && name && name !== t.name) {
-      t.name = name;
+    // Settings may have been reloaded since the box opened (a tab switch saves, and the saved
+    // copy comes back as new objects), so find the tab again rather than renaming a stale one.
+    const cur = S.tabs.find((x) => x.id === t.id);
+    if (keep && cur && name && name !== cur.name) {
+      cur.name = name;
       save();
     }
     renderTabs();
