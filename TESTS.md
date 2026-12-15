@@ -22,7 +22,7 @@ Ids don't change once they're added, so old test reports still line up.
 | | [open-split](#open-split) | Opening a chat beside the current one, and closing it | ✓ | ✓ |
 | | [bad-channel-name](#bad-channel-name) | Rubbish in the channel box is refused | ✓ | ✓ |
 | | [youtube-not-live](#youtube-not-live) | A YouTube channel that isn't live says so and waits | ✓ | ✓ |
-| | [rename-close-tab](#rename-close-tab) | Rename by double-click, close by middle-click or the menu | ✓ | ✓ |
+| | [rename-close-tab](#rename-close-tab) | Rename in place, close by middle-click or the menu | ✓ | ✓ |
 | | [tabs-persist](#tabs-persist) | Tabs and splits come back after a restart | ✓ | ✓ |
 | | [keyboard-shortcuts](#keyboard-shortcuts) | Ctrl+T, Ctrl+W, Ctrl+Tab, Ctrl+F, Ctrl+, | ✓ | ✓ |
 | | [status-bar](#status-bar) | Connection dots and overlay count | ✓ | ✓ |
@@ -33,6 +33,7 @@ Ids don't change once they're added, so old test reports still line up.
 | | [ignored-users](#ignored-users) | Ignored users and phrases are hidden | ✓ | ✓ |
 | | [highlight-words](#highlight-words) | Custom highlight words light messages up | ✓ | ✓ |
 | | [chat-logs](#chat-logs) | Logs written per channel per day, and turning them off stops it | ✓ | ✓ |
+| | [chat-link-opens](#chat-link-opens) | A link in chat opens in the browser, not inside Chat+ | ✓ | ✓ |
 | User cards | [usercard-opens](#usercard-opens) | Clicking a name opens their card window with their messages | ✓ | ✓ |
 | | [usercard-same-person](#usercard-same-person) | Same person again brings the card forward, no second window | ✓ | ✓ |
 | | [usercard-second-person](#usercard-second-person) | Someone else opens a second card | ✓ | ✓ |
@@ -90,8 +91,9 @@ All fake or public, never a real account.
   [youtube-not-live](#youtube-not-live), any channel that isn't live, e.g. `@YouTube`.
 - **Accounts:** none. Cases that need a signed-in account (sending, moderation, the full chatter
   list, Stream screen editing) aren't in this list until there's a throwaway test account.
-- **Builds:** the Linux AppImages and the Windows NSIS installers from `npm run tauri build` and
-  `npm run tauri:stream build`.
+- **Builds:** the Linux AppImages and the Windows installers from the pull request's Test build
+  run (Actions → Test build → the run → Artifacts). They're built the same way as a release, so
+  they catch things a local build doesn't.
 
 Where the apps keep their files:
 
@@ -174,10 +176,12 @@ tab with nothing added.
 error loop, no crash.
 
 ### rename-close-tab
-**Steps:** double-click a tab, rename it. Right-click → Close tab on another. Middle-click a third.
+**Steps:** double-click a tab, type a new name, press Enter. Right-click → Rename on another, press
+Esc. Right-click → Close tab on a third. Middle-click a fourth.
 
-**Expected:** the rename sticks (settings.json has the new name). The closed tabs are gone and
-their channels are left.
+**Expected:** double-clicking turns the tab into a text box and Enter keeps the new name
+(settings.json has it). Esc leaves the old name. The closed tabs are gone and their channels are
+left.
 
 ### tabs-persist
 **Steps:** two tabs, one with two side-by-side chats. Restart.
@@ -211,7 +215,8 @@ the overlay URL in a browser makes it "Overlay 1".
 **Steps:** not signed in. Reply to a message (from the user card or the right-click menu), type
 something, press Enter.
 
-**Expected:** the same sign-in message as above. The text and the "Replying to" line both stay.
+**Expected:** the "Replying to" line and the same sign-in message as above both show, and the
+text stays in the box.
 
 ### third-party-emotes
 **Steps:** a channel that uses 7TV/BTTV emotes. Then untick "Show 7TV, BTTV and FFZ emotes".
@@ -234,6 +239,12 @@ containing".
 
 **Expected:** `logs/<channel>/<today>.log` exists with `[HH:MM:SS] name: text` lines. After
 turning it off, the file stops growing. History loaded on join isn't logged.
+
+### chat-link-opens
+**Steps:** click a link someone posted in chat. Then Settings → About → Support on Ko-fi.
+
+**Expected:** both open in the normal browser. On Linux this is from the AppImage, so it also
+checks the browser doesn't fail to start because of the AppImage's own libraries.
 
 ## User cards
 
@@ -332,7 +343,7 @@ list. YouTube says it doesn't share who's watching.
 **Steps:** open each page: General, Accounts, Highlights & ignores, Overlay, About.
 
 **Expected:** each one shows its options, nothing blank or broken. "Open logs folder" opens the
-file manager.
+file manager (from the AppImage too, see [chat-link-opens](#chat-link-opens)).
 
 ### settings-above-pinned
 **Steps:** turn the pin on, then open Settings (gear or Ctrl+,).
