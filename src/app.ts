@@ -399,15 +399,16 @@ function renderChips(v: SplitView) {
     lab.append(cancel);
     v.chips.append(lab);
   }
-  if (!multi && !v.reply) {
-    const c = v.split.channels[0];
-    if (c && !signedIn(c.platform)) {
-      const note = el("span", "send-note");
-      const a = el("button", "linkish", `Sign in to ${PLATFORMS[c.platform].label}`);
-      a.onclick = () => openSettings("accounts");
-      note.append("Reading without an account. ", a, " to chat.");
-      v.chips.append(note);
-    }
+  // A reply goes to the replied-to platform, so that's the one that needs an account.
+  const needs = v.reply ? v.reply.platform : multi ? undefined : v.split.channels[0]?.platform;
+  if (needs && !signedIn(needs)) {
+    const note = el("span", "send-note");
+    const a = el("button", "linkish", `Sign in to ${PLATFORMS[needs].label}`);
+    a.onclick = () => openSettings("accounts");
+    note.append("Reading without an account. ", a, " to chat.");
+    v.chips.append(note);
+  }
+  if (!multi) {
     v.chips.hidden = !v.chips.childElementCount;
     return;
   }
