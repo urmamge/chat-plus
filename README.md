@@ -20,6 +20,8 @@ Get the latest version from the [Releases](https://github.com/urmamge/chat-plus/
 
 **Stream Manager** is Chat+ plus a Stream screen for your title, category and viewer counts (see [below](#stream-manager)). Install one or the other.
 
+From 1.0.0 on, both apps update themselves. A bar at the top says when there's a new version, and Update installs it and restarts. The AppImage and the Windows installer can do this, but the `.deb` can't replace itself, so it gets a Download button that goes to the release instead. It can be turned off in Settings → About.
+
 The OBS plugins are built on Arch Linux for OBS 33; on other distros or OBS versions they may not load, so build them yourself (see [OBS plugin](#obs-plugin-dock)). To install one, put it in `~/.config/obs-studio/plugins/chat-plus-obs/bin/64bit/` (or `stream-manager-obs/…`) and restart OBS. They need Qt WebEngine (`qt6-webengine` on Arch), which OBS doesn't install by itself, so if the dock doesn't show up in the Docks menu, install that first. The plugin starts the app from `~/.local/bin/chat-plus` (or `stream-manager`), or from `PATH`, which is where the `.deb` puts it; if you use the AppImage, save it as `~/.local/bin/chat-plus` (or `stream-manager`) and make it executable.
 
 ## Credits
@@ -89,12 +91,14 @@ npm run tauri dev     # run in development
 npm run tauri build   # installers in src-tauri/target/release/bundle (nsis on Windows, appimage/deb on Linux)
 ```
 
-`npm run tauri` goes through `scripts/tauri.mjs`, which puts llvm-mingw on PATH for the icon resource compiler.
+`npm run tauri` goes through `scripts/tauri.mjs`, which puts llvm-mingw on PATH for the icon resource compiler. It also leaves out the update files (`.sig`) unless `TAURI_SIGNING_PRIVATE_KEY` is set, since only release builds are signed. Your own builds still check, and update to the next release like any other copy (turn it off in Settings → About if you don't want that).
 
 ## How it works
 
 - `src-tauri/src/twitch.rs`: anonymous IRC for reading; Helix API and device-code login for sending and moderation.
 - `src-tauri/src/youtube.rs`: reads chat through the endpoint youtube.com's own chat popout uses; sends and moderates through the Data API.
+- `src-tauri/src/eventsub.rs`: the Twitch activity feed (follows, redemptions, hype trains and so on) over EventSub, for your own channel.
+- `src-tauri/src/update.rs`: built-in updates. Each release has a `latest.json` per app, and the downloads are signed.
 - `src-tauri/src/emotes.rs`: 7TV/BTTV/FFZ emotes and Twitch badges, and splitting text into emotes, mentions and links.
 - `src-tauri/src/overlay.rs`: a local web server for the overlay page and a WebSocket that streams chat to it.
 - `src/render.ts`: draws a chat message. The app and the overlay share it, so they look alike.
