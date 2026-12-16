@@ -131,6 +131,9 @@ function bufferOf(key: string) {
 }
 
 function onMessage(m: ChatMessage) {
+  // Joining fetches recent history while live chat is already coming in, so the newest few
+  // can arrive twice.
+  if (m.id && byId.has(m.id)) return;
   if (isIgnored(m)) return;
   m.highlight = isHighlight(m);
   const b = bufferOf(m.channel);
