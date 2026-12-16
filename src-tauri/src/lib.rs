@@ -382,10 +382,23 @@ fn show_main(app: &AppHandle) {
         return;
     }
     if let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main") {
-        if let Err(e) = tauri::WebviewWindowBuilder::from_config(app, cfg).and_then(|b| b.build()) {
-            eprintln!("couldn't open the main window: {e}");
+        match tauri::WebviewWindowBuilder::from_config(app, cfg).and_then(|b| b.build()) {
+            Ok(w) => fit_on_screen(&w),
+            Err(e) => eprintln!("couldn't open the main window: {e}"),
         }
     }
+}
+
+/// The main window starts 800 tall, which on a 768 or 800 px screen puts the message box and
+/// status bar under the taskbar. Shrink it to the screen's free area and keep the top on screen.
+fn fit_on_screen(w: &tauri::WebviewWindow) {
+    let (Ok(Some(mon)), Ok(size), Ok(pos)) = (w.current_monitor(), w.outer_size(), w.outer_position()) else { return };
+    let area = mon.work_area();
+    if size.height <= area.size.height {
+        return;
+    }
+    let _ = w.set_size(tauri::PhysicalSize::new(size.width, area.size.height));
+    let _ = w.set_position(tauri::PhysicalPosition::new(pos.x, area.position.y));
 }
 
 /// The Stream screen (Stream Manager only), a window of its own. `beside_main`: opened from the
