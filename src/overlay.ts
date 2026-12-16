@@ -90,6 +90,7 @@ function allowed(m: ChatMessage): boolean {
     if (!channels.has(m.channel) || !P.platforms[m.platform]) return false;
   }
   if (m.kind !== "chat" && !P.showEvents) return false;
+  if (m.kind === "follow" && !P.showFollows) return false;
   if (ignored.includes(m.author.login.toLowerCase()) || ignored.includes(m.author.display.toLowerCase())) return false;
   if (P.hideBots && lines(P.bots).includes(m.author.login.toLowerCase())) return false;
   if (P.hideCommands && m.text.trimStart().startsWith("!")) return false;

@@ -20,7 +20,19 @@ export interface Author {
   isBroadcaster: boolean;
 }
 
-export type MsgKind = "chat" | "paid" | "sub" | "raid" | "announcement" | "system";
+/** Things from Twitch's activity feed that don't come through chat (eventsub.rs). */
+export type ActivityKind = "follow" | "redemption" | "hypeTrain" | "shoutout" | "charity" | "powerUp";
+export const ACTIVITY: Record<ActivityKind, string> = {
+  follow: "Follows",
+  redemption: "Channel point redemptions and emote unlocks",
+  hypeTrain: "Hype trains",
+  shoutout: "Shoutouts you get",
+  charity: "Charity donations",
+  powerUp: "Power-ups that don't post a message (celebrations, custom ones)",
+};
+export const isActivity = (k: MsgKind): k is ActivityKind => k in ACTIVITY;
+
+export type MsgKind = "chat" | "paid" | "sub" | "raid" | "announcement" | "system" | ActivityKind;
 
 export interface ChatMessage {
   id: string;
@@ -88,6 +100,8 @@ export interface OverlayProfile {
   hideLinks: boolean;
   blockedWords: string;
   showEvents: boolean;
+  /** Off by default: a stream of follows takes over an overlay fast. */
+  showFollows: boolean;
   showPinned: boolean;
   pinPosition: "top" | "bottom";
   customIcons: Record<Platform, string>;
@@ -116,6 +130,8 @@ export interface Settings {
     ignoredPhrases: string;
   };
   accounts: { twitchClientId: string; youtubeClientId: string; youtubeClientSecret: string };
+  /** Which activity feed events show in the chat */
+  activity: Record<ActivityKind, boolean>;
   overlays: OverlayProfile[];
   overlayPort: number;
 }
@@ -154,6 +170,7 @@ export function defaultOverlay(tabId: string, name = "Main stream"): OverlayProf
     hideLinks: false,
     blockedWords: "",
     showEvents: true,
+    showFollows: false,
     showPinned: true,
     pinPosition: "top",
     customIcons: { twitch: "", youtube: "", kick: "" },
@@ -169,6 +186,7 @@ export function defaultSettings(): Settings {
     general: { chatWidth: 340, fontSize: 13, timestamps: true, logging: true, thirdPartyEmotes: true, sendToAllByDefault: true, alwaysOnTop: false, chattersBeside: false },
     highlights: { words: "", firstTime: true, ignoredUsers: "", ignoredPhrases: "" },
     accounts: { twitchClientId: "", youtubeClientId: "", youtubeClientSecret: "" },
+    activity: { follow: true, redemption: true, hypeTrain: true, shoutout: true, charity: true, powerUp: true },
     overlays: [],
     overlayPort: 8787,
   };
@@ -184,6 +202,7 @@ export function withDefaults(s: Partial<Settings> | null): Settings {
     general: { ...d.general, ...(s.general ?? {}) },
     highlights: { ...d.highlights, ...(s.highlights ?? {}) },
     accounts: { ...d.accounts, ...(s.accounts ?? {}) },
+    activity: { ...d.activity, ...(s.activity ?? {}) },
   } as Settings;
   out.tabs = Array.isArray(s.tabs) ? s.tabs : [];
   out.overlays = (Array.isArray(s.overlays) ? s.overlays : []).map((o) => ({

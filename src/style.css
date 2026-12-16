@@ -120,7 +120,10 @@ img.pi { object-fit: contain; background: none; }
 .msg.highlight { background: #2e1630; }
 .msg.first { background: #1b1f2e; }
 .msg.kind-paid { background: #2b2410; }
-.msg.kind-sub, .msg.kind-raid, .msg.kind-announcement { background: #1d1630; }
+.msg.kind-sub, .msg.kind-raid, .msg.kind-announcement,
+.msg.kind-redemption, .msg.kind-hypeTrain, .msg.kind-shoutout, .msg.kind-charity, .msg.kind-powerUp { background: #1d1630; }
+/* Follows are the most common thing in the feed, so they stay quiet. */
+.msg.kind-follow .event-head { color: var(--muted); font-weight: 400; }
 .msg .event-head { font-weight: 600; color: var(--accent-text); font-size: 12px; }
 .msg.kind-paid .event-head { color: #fbbf24; }
 .msg .reply { color: var(--faint); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
