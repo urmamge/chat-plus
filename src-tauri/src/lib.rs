@@ -383,10 +383,40 @@ fn show_main(app: &AppHandle) {
     }
     if let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main") {
         match tauri::WebviewWindowBuilder::from_config(app, cfg).and_then(|b| b.build()) {
-            Ok(w) => fit_on_screen(&w),
+            Ok(w) => {
+                fit_on_screen(&w);
+                #[cfg(windows)]
+                forward_ctrl_w(&w);
+            }
             Err(e) => eprintln!("couldn't open the main window: {e}"),
         }
     }
+}
+
+/// Ctrl+W (close the chat or tab) never reaches the page on Windows: WebView2 keeps it. Catch it
+/// before WebView2 sees it and hand it to the page as a "ctrl-w" event instead.
+#[cfg(windows)]
+fn forward_ctrl_w(w: &tauri::WebviewWindow) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    use webview2_com::AcceleratorKeyPressedEventHandler;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT};
+    let win = w.clone();
+    let _ = w.with_webview(move |wv| unsafe {
+        let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let (mut kind, mut key) = (COREWEBVIEW2_KEY_EVENT_KIND::default(), 0u32);
+            args.KeyEventKind(&mut kind)?;
+            args.VirtualKey(&mut key)?;
+            let held = |k: VIRTUAL_KEY| GetKeyState(k.0 as i32) < 0;
+            if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && key == u32::from(b'W') && held(VK_CONTROL) && !held(VK_SHIFT) && !held(VK_MENU) {
+                args.SetHandled(true)?;
+                let _ = win.emit_to(win.label(), "ctrl-w", ());
+            }
+            Ok(())
+        }));
+        let mut token = 0i64;
+        let _ = wv.controller().add_AcceleratorKeyPressed(&handler, &mut token);
+    });
 }
 
 /// The main window starts 800 tall, which on a 768 or 800 px screen puts the message box and

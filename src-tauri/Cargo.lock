@@ -624,6 +624,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "url",
+ "webview2-com",
  "windows",
 ]
 
