@@ -1,5 +1,6 @@
 mod dock;
 mod emotes;
+mod eventsub;
 mod model;
 mod obs;
 mod overlay;
@@ -582,6 +583,7 @@ pub fn run() {
             rt.spawn(fanout(st.clone()));
             rt.spawn(twitch::irc_task(st.clone(), irc_rx));
             rt.spawn(twitch::viewer_task(st.clone()));
+            rt.spawn(eventsub::task(st.clone()));
             rt.spawn(youtube::viewer_task(st.clone()));
             rt.spawn(overlay::serve(st.clone()));
             rt.spawn(dock::serve(st.clone()));

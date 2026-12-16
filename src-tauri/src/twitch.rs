@@ -15,11 +15,12 @@ use tauri::Emitter;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
+/// The read scopes after chatters are for the activity feed (eventsub.rs).
 #[cfg(not(feature = "stream"))]
-const SCOPES: &str = "user:read:chat user:write:chat moderator:manage:banned_users moderator:manage:chat_messages channel:manage:moderators channel:manage:vips moderator:manage:chat_settings moderator:read:chatters";
+const SCOPES: &str = "user:read:chat user:write:chat moderator:manage:banned_users moderator:manage:chat_messages channel:manage:moderators channel:manage:vips moderator:manage:chat_settings moderator:read:chatters moderator:read:followers channel:read:redemptions bits:read channel:read:hype_train moderator:read:shoutouts channel:read:charity";
 /// Stream Manager also edits the stream's title, category and tags.
 #[cfg(feature = "stream")]
-const SCOPES: &str = "user:read:chat user:write:chat moderator:manage:banned_users moderator:manage:chat_messages channel:manage:moderators channel:manage:vips moderator:manage:chat_settings moderator:read:chatters channel:manage:broadcast";
+const SCOPES: &str = "user:read:chat user:write:chat moderator:manage:banned_users moderator:manage:chat_messages channel:manage:moderators channel:manage:vips moderator:manage:chat_settings moderator:read:chatters moderator:read:followers channel:read:redemptions bits:read channel:read:hype_train moderator:read:shoutouts channel:read:charity channel:manage:broadcast";
 
 pub enum IrcCmd {
     Join(String),
