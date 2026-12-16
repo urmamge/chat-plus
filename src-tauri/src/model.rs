@@ -53,6 +53,15 @@ pub enum MsgKind {
     Announcement,
     /// Notices from the platform or from Chat+ itself
     System,
+    // Twitch activity feed (eventsub.rs). Each has its own toggle in Settings.
+    Follow,
+    /// Channel point rewards and emote unlocks
+    Redemption,
+    HypeTrain,
+    Shoutout,
+    Charity,
+    /// Bits Power-ups that don't post a chat message (celebrations, custom Power-ups)
+    PowerUp,
 }
 
 #[derive(Clone, Serialize, Debug)]

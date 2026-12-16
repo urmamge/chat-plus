@@ -57,6 +57,8 @@ Ids don't change once they're added, so old test reports still line up.
 | Accounts | [twitch-signin-starts](#twitch-signin-starts) | Sign in shows a device code and opens the browser | ✓ | ✓ |
 | | [youtube-signin-no-client](#youtube-signin-no-client) | YouTube sign-in without a Google app explains what's missing | ✓ | ✓ |
 | | [no-secrets-in-settings](#no-secrets-in-settings) | settings.json never holds tokens | ✓ | ✓ |
+| Activity feed | [activity-settings](#activity-settings) | Each activity feed event has its own switch, and they're remembered | ✓ | ✓ |
+| | [activity-overlay-follows](#activity-overlay-follows) | Follows start off on the overlay and the switch turns them on | ✓ | ✓ |
 | Overlay | [overlay-url](#overlay-url) | Settings shows the URL and the page loads in a browser | ✓ | ✓ |
 | | [overlay-preview](#overlay-preview) | Live preview follows the style options | ✓ | ✓ |
 | | [overlay-profiles](#overlay-profiles) | New, rename and delete overlay profiles | ✓ | ✓ |
@@ -94,6 +96,8 @@ All fake or public, never a real account.
   [youtube-not-live](#youtube-not-live), any channel that isn't live, e.g. `@YouTube`.
 - **Accounts:** none. Cases that need a signed-in account (sending, moderation, the full chatter
   list, Stream screen editing) aren't in this list until there's a throwaway test account.
+  The activity feed lines themselves need the account that owns the channel, so what each line
+  says is checked by `cargo test` in `src-tauri` instead.
 - **Builds:** the Linux AppImages and the Windows installers from the pull request's Test build
   run (Actions → Test build → the run → Artifacts). They're built the same way as a release, so
   they catch things a local build doesn't.
@@ -383,6 +387,22 @@ file manager (from the AppImage too, see [chat-link-opens](#chat-link-opens)).
 
 **Expected:** no access or refresh tokens in it. (The YouTube client secret the user typed is
 stored there, which is expected.)
+
+## Activity feed
+
+### activity-settings
+**Steps:** Settings → General → Twitch activity feed. Untick "Follows" and "Hype trains", close
+the app, reopen.
+
+**Expected:** six switches, all on at first. After the restart those two are still off, and
+settings.json has `"follow": false` and `"hypeTrain": false` under `activity`.
+
+### activity-overlay-follows
+**Steps:** Settings → Overlay, make a profile, look under Filters & events. Tick "Show follows
+too".
+
+**Expected:** it starts unticked (`"showFollows": false` in settings.json) and ticking it saves
+`true`. The "highlighted cards" line above it mentions activity feed events.
 
 ## Overlay
 

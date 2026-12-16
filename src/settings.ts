@@ -6,7 +6,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
 import { el, platformIcon } from "./render";
 import { STREAM } from "./edition";
-import { defaultOverlay, OverlayProfile, Platform, PLATFORMS, Settings, uid, withDefaults } from "./types";
+import { ACTIVITY, ActivityKind, defaultOverlay, OverlayProfile, Platform, PLATFORMS, Settings, uid, withDefaults } from "./types";
 
 let S: Settings;
 let accounts: { twitch: string | null; youtube: string | null; saveError?: string | null } = { twitch: null, youtube: null };
@@ -184,6 +184,11 @@ function generalPage() {
       check("Show timestamps", () => g.timestamps, (v) => (g.timestamps = v)),
       check("Show 7TV, BTTV and FFZ emotes", () => g.thirdPartyEmotes, (v) => (g.thirdPartyEmotes = v)),
       check("In combined chats, send to every signed-in platform by default", () => g.sendToAllByDefault, (v) => (g.sendToAllByDefault = v)),
+    ),
+    section(
+      "Twitch activity feed",
+      para("Things from your Twitch activity feed that don't come through chat on their own. They turn up in your own channel's chat while you're signed in. Subs, gift subs, raids and cheers are always there."),
+      ...(Object.entries(ACTIVITY) as [ActivityKind, string][]).map(([k, label]) => check(label, () => S.activity[k], (v) => (S.activity[k] = v))),
     ),
     section(
       "Logs",
@@ -451,7 +456,8 @@ function overlayPage() {
         check("Hide !commands", get("hideCommands"), set("hideCommands")),
         check("Hide messages with links", get("hideLinks"), set("hideLinks")),
       ),
-      check("Show Super Chats, bits, subs, memberships and raids as highlighted cards", get("showEvents"), set("showEvents")),
+      check("Show Super Chats, bits, subs, memberships, raids and activity feed events as highlighted cards", get("showEvents"), set("showEvents")),
+      check("Show follows too (they pile up fast during a raid)", get("showFollows"), set("showFollows")),
       grid(
         area("Bot names (one per line)", get("bots"), set("bots")),
         area("Blocked words (one per line)", get("blockedWords"), set("blockedWords")),

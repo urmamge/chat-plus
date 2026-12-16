@@ -7,7 +7,7 @@ import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { el, platformIcon, renderMessage, RenderOpts } from "./render";
 import {
   ChannelRef, channelKey, channelLabel, ChatEvent, ChatMessage, lines, parseChannel, Platform, PLATFORMS,
-  Settings, Split, Tab, uid, withDefaults, defaultOverlay, RoomModes,
+  Settings, Split, Tab, uid, withDefaults, defaultOverlay, RoomModes, isActivity,
 } from "./types";
 import { STREAM } from "./edition";
 import { iconBtn, tbBrand, windowControls } from "./titlebar";
@@ -118,7 +118,7 @@ function isIgnored(m: ChatMessage): boolean {
 }
 
 function isHighlight(m: ChatMessage): boolean {
-  if (m.kind === "system") return false;
+  if (m.kind === "system" || isActivity(m.kind)) return false;
   const text = m.text.toLowerCase();
   const words = [...myNames(), ...lines(S.highlights.words)];
   return words.some((w) => w && (text.includes("@" + w) || new RegExp(`(^|\\W)${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\W|$)`).test(text)));
@@ -134,6 +134,7 @@ function onMessage(m: ChatMessage) {
   // Joining fetches recent history while live chat is already coming in, so the newest few
   // can arrive twice.
   if (m.id && byId.has(m.id)) return;
+  if (isActivity(m.kind) && !S.activity[m.kind]) return;
   if (isIgnored(m)) return;
   m.highlight = isHighlight(m);
   const b = bufferOf(m.channel);
@@ -503,7 +504,8 @@ function makeView(sp: Split): SplitView {
   list.addEventListener("contextmenu", (e) => {
     const msgEl = (e.target as HTMLElement).closest(".msg") as HTMLElement | null;
     const m = msgEl && byId.get(msgEl.dataset.id!);
-    if (!m || m.kind === "system") return;
+    // Nothing to reply to or pin on activity lines, they aren't real chat messages.
+    if (!m || m.kind === "system" || isActivity(m.kind)) return;
     e.preventDefault();
     messageMenu(v, m, e.clientX, e.clientY);
   });

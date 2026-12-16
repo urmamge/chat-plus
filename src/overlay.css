@@ -46,7 +46,8 @@ img.pi { background: none; width: 1.15em; height: 1.15em; }
 .mention { font-weight: inherit; }
 .link { color: inherit; }
 .event-head { font-size: .7em; text-transform: uppercase; letter-spacing: .03em; opacity: .95; }
-.msg.kind-paid, .msg.kind-sub, .msg.kind-raid, .msg.kind-announcement {
+.msg.kind-paid, .msg.kind-sub, .msg.kind-raid, .msg.kind-announcement,
+.msg.kind-redemption, .msg.kind-hypeTrain, .msg.kind-shoutout, .msg.kind-charity, .msg.kind-powerUp {
   background: rgba(145, 71, 255, .82); padding: .3em .6em; border-radius: .45em; text-shadow: none;
 }
 .msg.kind-paid { background: rgba(230, 33, 23, .85); }

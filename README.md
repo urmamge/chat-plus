@@ -15,7 +15,7 @@ Get the latest version from the [Releases](https://github.com/urmamge/chat-plus/
 | | Chat+ | Stream Manager |
 |---|---|---|
 | Linux | `Chat+_…_amd64.AppImage` or `.deb` | `Stream.Manager_…_amd64.AppImage` or `.deb` |
-| Windows | `Chat+_…_x64-setup.exe` | not yet (Linux only for now) |
+| Windows | `Chat+_…_x64-setup.exe` | `Stream.Manager_…_x64-setup.exe` |
 | OBS plugin (Linux) | `chat-plus-obs.so` | `stream-manager-obs.so` |
 
 **Stream Manager** is Chat+ plus a Stream screen for your title, category and viewer counts (see [below](#stream-manager)). Install one or the other.
@@ -39,11 +39,12 @@ Emotes come from [7TV](https://7tv.app), [BetterTTV](https://betterttv.com) and 
 - Highlights for your name and custom words, plus first-time chatter highlights, ignored users and ignored phrases.
 - 7TV, BTTV and FFZ emotes, Twitch badges (once signed in), YouTube member badges and custom emoji.
 - Super Chats, bits, subs, memberships and raids shown as highlighted cards.
+- Your Twitch activity feed in your own chat, for the stuff that never shows up there otherwise: follows (grouped when a few come in at once), channel point redemptions, emote unlocks, hype trains, shoutouts, charity donations and celebrations. Each can be turned off in Settings → General, and follows are off on the overlay unless you turn them on.
 - Tab completion for names and `:emotes`, Up/Down message history, and Ctrl+F search per chat.
 - "Show on stream": right-click a message to pin it big on the overlay.
 - Chat logs saved per channel per day.
 
-## Signing in (only needed to send or moderate)
+## Signing in (only needed to send, moderate or see your activity feed)
 
 Logins are stored in Windows Credential Manager (or the Secret Service keyring on Linux: KWallet / GNOME Keyring), not in the settings file.
 
