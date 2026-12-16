@@ -67,12 +67,10 @@ Settings → Overlay → Copy URL (for example `http://127.0.0.1:8787/overlay/ma
 
 ## Stream Manager
 
-> **Linux only for now.** Stream Manager has only been built and used on Linux (`scripts/install-linux.sh stream`). The Windows pieces (the NSIS installer with its extra "Chat+" Start menu entry) are written but have never been built or tested, so treat a Windows build as untested.
-
 Stream Manager is Chat+ plus a **Stream screen**: your stream's title, Twitch category and tags, and YouTube title, description and category, changed together from one place, with presets and live viewer counts for both. It's built from this same code (`npm run tauri:stream build`), and the Chat+ screen in it is plain Chat+.
 
 - Install one or the other, not both: they use the same overlay port and the same logins. On first start Stream Manager copies Chat+'s settings.
-- It adds a "Chat+" entry to the Start/app menu (the Chat+ screen) next to "Stream Manager" (the Stream screen).
+- It adds an entry for the Chat+ screen next to "Stream Manager" (the Stream screen): "Chat+ (Stream Manager)" in the Start menu, "Chat+" in the Linux app menu.
 - Twitch needs one more permission (`channel:manage:broadcast`), so sign out of Twitch and in again once.
 - YouTube: streams started with a stream key are edited through the live broadcast, or before going live the upcoming one. Reading uses 1–3 API units, each update 50.
 - OBS plugin: `make EDITION=stream install` adds a "Chat+" dock and a "Stream" dock.

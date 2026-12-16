@@ -15,11 +15,13 @@ Ids don't change once they're added, so old test reports still line up.
 | | [single-instance](#single-instance) | Starting it again brings back the open window | ✓ | ✓ |
 | | [always-on-top-pin](#always-on-top-pin) | Pin button keeps the window on top and is remembered | ✓ | ✓ |
 | | [start-at-login](#start-at-login) | The autostart checkbox adds and removes the entry | ✓ | ✓ |
+| | [window-fits-screen](#window-fits-screen) | On a short screen the window isn't taller than the space above the taskbar | ✓ | ✓ |
 | Tabs and channels | [add-twitch-tab](#add-twitch-tab) | A Twitch channel joins and shows chat without signing in | ✓ | ✓ |
 | | [add-youtube-tab](#add-youtube-tab) | A YouTube @handle joins its live stream | ✓ | ✓ |
 | | [combined-tab](#combined-tab) | Twitch + YouTube in one feed, each message marked | ✓ | ✓ |
 | | [side-by-side-tab](#side-by-side-tab) | "Side by side" opens one chat per channel and widens the window | ✓ | ✓ |
 | | [open-split](#open-split) | Opening a chat beside the current one, and closing it | ✓ | ✓ |
+| | [no-duplicate-history](#no-duplicate-history) | A newly joined busy channel doesn't show its latest messages twice | ✓ | ✓ |
 | | [bad-channel-name](#bad-channel-name) | Rubbish in the channel box is refused | ✓ | ✓ |
 | | [youtube-not-live](#youtube-not-live) | A YouTube channel that isn't live says so and waits | ✓ | ✓ |
 | | [rename-close-tab](#rename-close-tab) | Rename in place, close by middle-click or the menu | ✓ | ✓ |
@@ -63,12 +65,13 @@ Ids don't change once they're added, so old test reports still line up.
 | | [overlay-port-taken](#overlay-port-taken) | Port 8787 already in use is explained, not silent | ✓ | ✓ |
 | | [show-on-stream](#show-on-stream) | Right-click → Show on stream pins it, Unpin clears it | ✓ | ✓ |
 | Stream Manager | [sm-opens-stream-screen](#sm-opens-stream-screen) | Starts on the Stream screen, the chat button opens Chat+ | ✓ | ✓ |
-| | [sm-chat-flag](#sm-chat-flag) | `--chat` (the "Chat+" menu entry) opens the Chat+ screen | ✓ | ✓ |
+| | [sm-chat-flag](#sm-chat-flag) | `--chat` (the Chat+ menu entry) opens the Chat+ screen | ✓ | ✓ |
 | | [sm-not-signed-in](#sm-not-signed-in) | Stream screen without accounts says to sign in | ✓ | ✓ |
 | | [sm-imports-chatplus](#sm-imports-chatplus) | First start copies Chat+'s settings | ✓ | ✓ |
 | | [sm-window-remembered](#sm-window-remembered) | Stream screen reopens at the same size and place | ✓ | ✓ |
 | | [sm-about-page](#sm-about-page) | Settings and About say Stream Manager, not Chat+ | ✓ | ✓ |
-| | [sm-start-menu-entries](#sm-start-menu-entries) | Installer adds both "Stream Manager" and "Chat+" entries | | ✓ |
+| | [sm-start-menu-entries](#sm-start-menu-entries) | Installer adds "Stream Manager" and "Chat+ (Stream Manager)" entries | | ✓ |
+| | [sm-start-menu-beside-chatplus](#sm-start-menu-beside-chatplus) | With Chat+ installed too, removing Stream Manager leaves Chat+'s entry | | ✓ |
 | Installing | [win-install-uninstall](#win-install-uninstall) | Installer, Start menu entry, uninstaller | | ✓ |
 | Linux only | [linux-appimage-runs](#linux-appimage-runs) | AppImage starts on a plain Plasma desktop | ✓ | |
 | | [linux-no-keyring](#linux-no-keyring) | No Secret Service running: says the login won't be kept | ✓ | |
@@ -133,6 +136,12 @@ untick it.
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`). Unticked: it's gone. For Stream Manager
 the entry starts it with `--chat`.
 
+### window-fits-screen
+**Steps:** a screen 800 px tall or less (the VMs are 1280x800). Start the app.
+
+**Expected:** the whole window fits above the taskbar, so the message box and status bar can be
+seen without maximising.
+
 ## Tabs and channels
 
 ### add-twitch-tab
@@ -162,6 +171,13 @@ once the tab opens.
 **Steps:** in a one-chat tab, open a chat beside it (split button), then close it (Ctrl+W or ×).
 
 **Expected:** the window widens by one chat, then shrinks back.
+
+### no-duplicate-history
+**Steps:** with one chat open, open a busy Twitch channel that isn't joined yet beside it. Watch
+the join, then search for a few names from the first screenful.
+
+**Expected:** each message shows once, including the newest few, which arrive both in the recent
+history and live.
 
 ### bad-channel-name
 **Steps:** in the new tab dialog type something like `!!! ???` and press Add. Then press Create
@@ -419,7 +435,7 @@ Unpin clears both.
 **Expected:** the Stream screen opens first, and the chat button opens the Chat+ screen.
 
 ### sm-chat-flag
-**Steps:** start `stream-manager --chat` (on Windows, the "Chat+" Start menu entry).
+**Steps:** start `stream-manager --chat` (on Windows, the "Chat+ (Stream Manager)" Start menu entry).
 
 **Expected:** the Chat+ screen opens, not the Stream screen.
 
@@ -450,8 +466,15 @@ Manager". The window's title is "Stream Manager Settings".
 ### sm-start-menu-entries
 **Steps:** install Stream Manager on Windows, search the Start menu.
 
-**Expected:** both "Stream Manager" and "Chat+" entries. "Chat+" opens the Chat+ screen. After
-uninstalling, both are gone.
+**Expected:** "Stream Manager" and "Chat+ (Stream Manager)" entries. The second opens the Chat+
+screen. After uninstalling, both are gone.
+
+### sm-start-menu-beside-chatplus
+**Steps:** install Chat+, then Stream Manager. Uninstall Stream Manager.
+
+**Expected:** while both are installed, "Chat+" opens Chat+ and "Chat+ (Stream Manager)" opens
+Stream Manager's Chat+ screen. After uninstalling Stream Manager, Chat+'s own "Chat+" entry is
+still there and works.
 
 ## Installing
 

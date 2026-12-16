@@ -131,6 +131,9 @@ function bufferOf(key: string) {
 }
 
 function onMessage(m: ChatMessage) {
+  // Joining fetches recent history while live chat is already coming in, so the newest few
+  // can arrive twice.
+  if (m.id && byId.has(m.id)) return;
   if (isIgnored(m)) return;
   m.highlight = isHighlight(m);
   const b = bufferOf(m.channel);
@@ -1229,6 +1232,14 @@ export async function openSettings(page?: string) {
   });
 }
 
+/** Ctrl+W: the focused chat if there are several, otherwise the tab. */
+function closeCurrent() {
+  const t = activeTab();
+  if (!t) return;
+  if (t.splits.length > 1 && focused) closeSplit(focused.split);
+  else closeTab(t);
+}
+
 function onKey(e: KeyboardEvent) {
   if (!e.ctrlKey) {
     if (e.key === "Escape") closePopups();
@@ -1241,10 +1252,7 @@ function onKey(e: KeyboardEvent) {
     channelDialog({ mode: "tab" });
   } else if (k === "w") {
     e.preventDefault();
-    const t = activeTab();
-    if (!t) return;
-    if (t.splits.length > 1 && focused) closeSplit(focused.split);
-    else closeTab(t);
+    closeCurrent();
   } else if (k === "f") {
     e.preventDefault();
     if (focused) toggleSearch(focused, true);
@@ -1336,4 +1344,6 @@ export async function startApp(dockKey?: string) {
   });
   await listen<Parameters<typeof cardAction>[0]>("usercard-action", (e) => cardAction(e.payload));
   document.addEventListener("keydown", onKey);
+  // On Windows Ctrl+W is caught before WebView2 can keep it (see forward_ctrl_w in lib.rs).
+  if (!dock) await listen("ctrl-w", closeCurrent);
 }

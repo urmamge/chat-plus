@@ -272,16 +272,18 @@ fn overlay_info(st: St) -> Value {
 }
 
 /// Brings up the Chat+ screen ("main") or, in Stream Manager, the Stream screen ("stream").
+/// Async on purpose: a plain command runs on the main thread, and a window built from there
+/// never paints on Windows (WebView2 needs that thread free while it starts up).
 #[tauri::command]
-fn show_window(st: St, kind: String) {
-    let app = st.app.clone();
-    let _ = st.app.run_on_main_thread(move || match kind.as_str() {
-        "main" => show_main(&app),
+async fn show_window(st: St<'_>, kind: String) -> Result<(), String> {
+    match kind.as_str() {
+        "main" => show_main(&st.app),
         #[cfg(feature = "stream")]
         // From the Chat+ screen's title bar.
-        "stream" => show_stream(&app, true),
+        "stream" => show_stream(&st.app, true),
         _ => {}
-    });
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -380,10 +382,53 @@ fn show_main(app: &AppHandle) {
         return;
     }
     if let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main") {
-        if let Err(e) = tauri::WebviewWindowBuilder::from_config(app, cfg).and_then(|b| b.build()) {
-            eprintln!("couldn't open the main window: {e}");
+        match tauri::WebviewWindowBuilder::from_config(app, cfg).and_then(|b| b.build()) {
+            Ok(w) => {
+                fit_on_screen(&w);
+                #[cfg(windows)]
+                forward_ctrl_w(&w);
+            }
+            Err(e) => eprintln!("couldn't open the main window: {e}"),
         }
     }
+}
+
+/// Ctrl+W (close the chat or tab) never reaches the page on Windows: WebView2 keeps it. Catch it
+/// before WebView2 sees it and hand it to the page as a "ctrl-w" event instead.
+#[cfg(windows)]
+fn forward_ctrl_w(w: &tauri::WebviewWindow) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    use webview2_com::AcceleratorKeyPressedEventHandler;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT};
+    let win = w.clone();
+    let _ = w.with_webview(move |wv| unsafe {
+        let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let (mut kind, mut key) = (COREWEBVIEW2_KEY_EVENT_KIND::default(), 0u32);
+            args.KeyEventKind(&mut kind)?;
+            args.VirtualKey(&mut key)?;
+            let held = |k: VIRTUAL_KEY| GetKeyState(k.0 as i32) < 0;
+            if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && key == u32::from(b'W') && held(VK_CONTROL) && !held(VK_SHIFT) && !held(VK_MENU) {
+                args.SetHandled(true)?;
+                let _ = win.emit_to(win.label(), "ctrl-w", ());
+            }
+            Ok(())
+        }));
+        let mut token = 0i64;
+        let _ = wv.controller().add_AcceleratorKeyPressed(&handler, &mut token);
+    });
+}
+
+/// The main window starts 800 tall, which on a 768 or 800 px screen puts the message box and
+/// status bar under the taskbar. Shrink it to the screen's free area and keep the top on screen.
+fn fit_on_screen(w: &tauri::WebviewWindow) {
+    let (Ok(Some(mon)), Ok(size), Ok(pos)) = (w.current_monitor(), w.outer_size(), w.outer_position()) else { return };
+    let area = mon.work_area();
+    if size.height <= area.size.height {
+        return;
+    }
+    let _ = w.set_size(tauri::PhysicalSize::new(size.width, area.size.height));
+    let _ = w.set_position(tauri::PhysicalPosition::new(pos.x, area.position.y));
 }
 
 /// The Stream screen (Stream Manager only), a window of its own. `beside_main`: opened from the

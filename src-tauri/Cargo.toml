@@ -41,7 +41,9 @@ url = "2.5.8"
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
+# Same version Tauri uses, for catching Ctrl+W before WebView2 does.
+webview2-com = "0.39"
 
 # Logins go to the Secret Service (KWallet / GNOME Keyring) on Linux.
 [target.'cfg(target_os = "linux")'.dependencies]
