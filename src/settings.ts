@@ -3,14 +3,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
 import { el, platformIcon } from "./render";
 import { STREAM } from "./edition";
 import { defaultOverlay, OverlayProfile, Platform, PLATFORMS, Settings, uid, withDefaults } from "./types";
 
 let S: Settings;
-let accounts: { twitch: string | null; youtube: string | null } = { twitch: null, youtube: null };
+let accounts: { twitch: string | null; youtube: string | null; saveError?: string | null } = { twitch: null, youtube: null };
 /** Whether this build has Chat+'s own Twitch/Google app IDs built in. */
 let builtin = { twitch: false, youtube: false };
 let page = "general";
@@ -132,7 +131,7 @@ function link(label: string, url: string) {
   a.href = url;
   a.onclick = (e) => {
     e.preventDefault();
-    openUrl(url);
+    invoke("open_link", { url });
   };
   return a;
 }
@@ -235,9 +234,14 @@ function accountsPage() {
     }
     return box;
   };
+  const isWin = navigator.userAgent.includes("Windows");
+  const saveWarn = accounts.saveError
+    ? [el("div", "warn", `Couldn't save your login to ${isWin ? "Windows Credential Manager" : "the system keyring"} (${accounts.saveError}), so it only lasts until Chat+ closes.${isWin ? "" : " Make sure KWallet or GNOME Keyring is installed and running, then sign in again."}`)]
+    : [];
   return [
     el("h1", "", "Accounts"),
-    para("Reading chat never needs an account. Sign in only where you want to send messages or moderate. Logins are stored in " + (navigator.userAgent.includes("Windows") ? "Windows Credential Manager" : "your system keyring") + ", not in the settings file."),
+    ...saveWarn,
+    para("Reading chat never needs an account. Sign in only where you want to send messages or moderate. Logins are stored in " + (isWin ? "Windows Credential Manager" : "your system keyring") + ", not in the settings file."),
     builtin.twitch
       ? section("Twitch", status("twitch"), para("Click Sign in, then approve Chat+ on the Twitch page that opens."))
       : section(
@@ -285,7 +289,7 @@ function highlightsPage() {
     ),
     section(
       "Ignores",
-      area("Ignored users (one per line)", () => h.ignoredUsers, (v) => (h.ignoredUsers = v)),
+      area("Ignored users (one per line)", () => h.ignoredUsers, (v) => (h.ignoredUsers = v), "Hidden on the overlay too."),
       area("Hide messages containing (one per line)", () => h.ignoredPhrases, (v) => (h.ignoredPhrases = v)),
     ),
   ];
@@ -486,9 +490,9 @@ const KOFI = "https://ko-fi.com/urmamge";
 
 function aboutPage() {
   const kofi = el("button", "kofi", "Support on Ko-fi");
-  kofi.onclick = () => openUrl(KOFI);
+  kofi.onclick = () => invoke("open_link", { url: KOFI });
   return [
-    el("h1", "", "About Chat+"),
+    el("h1", "", STREAM ? "About Stream Manager" : "About Chat+"),
     para(STREAM
       ? `Stream Manager ${__APP_VERSION__} · Chat+ (Twitch and YouTube chat in one window, with a built-in OBS overlay) plus a Stream screen for your title, category and viewer counts.`
       : `Chat+ ${__APP_VERSION__} · Twitch and YouTube chat in one window, with a built-in OBS overlay.`),

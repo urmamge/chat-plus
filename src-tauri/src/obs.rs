@@ -158,11 +158,8 @@ async fn call(st: &Arc<AppState>, label: &str, cmd: &str, a: &Value) -> Result<V
             st.app.emit(&event, a.get("payload").cloned().unwrap_or(Value::Null)).map_err(err)?;
             Ok(Value::Null)
         }
-        "plugin:opener|open_url" => {
-            let url: String = arg(a, "url")?;
-            if url.starts_with("https://") || url.starts_with("http://") {
-                st.app.opener().open_url(url, None::<&str>).map_err(err)?;
-            }
+        "plugin:opener|open_url" | "open_link" => {
+            open_link(arg(a, "url")?)?;
             Ok(Value::Null)
         }
         "show_window" => {
@@ -202,7 +199,7 @@ fn open_window(app: &tauri::AppHandle, kind: &str, page: Option<String>, label: 
                 return;
             }
             let hash = page.map(|p| format!("settings/{p}")).unwrap_or_else(|| "settings".into());
-            ("settings".into(), format!("index.html#{hash}"), "Chat+ Settings".to_string(), 980.0, 780.0)
+            ("settings".into(), format!("index.html#{hash}"), if cfg!(feature = "stream") { "Stream Manager Settings" } else { "Chat+ Settings" }.to_string(), 980.0, 780.0)
         }
         // `page` is the card's whole URL (index.html#usercard/…), `label` is card-<hash>.
         "usercard" => {

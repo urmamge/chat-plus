@@ -65,7 +65,7 @@ function openSettings(page?: string) {
   WebviewWindow.getByLabel("settings").then((w) => {
     if (w) return w.setFocus();
     new WebviewWindow("settings", {
-      url: `index.html#settings${page ? "/" + page : ""}`, title: "Chat+ Settings", width: 980, height: 780, minWidth: 640, minHeight: 480,
+      url: `index.html#settings${page ? "/" + page : ""}`, title: "Stream Manager Settings", width: 980, height: 780, minWidth: 640, minHeight: 480,
     });
   });
 }

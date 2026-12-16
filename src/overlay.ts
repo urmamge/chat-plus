@@ -21,6 +21,8 @@ let P: OverlayProfile | null = null;
 let channels = new Set<string>();
 let pinned: ChatMessage | null = null;
 let realMessages = 0;
+/** Settings → Highlights & ignores → Ignored users. Someone ignored in chat stays off stream too. */
+let ignored: string[] = [];
 
 function hexA(hex: string, a: number) {
   const n = parseInt(hex.slice(1), 16);
@@ -28,6 +30,7 @@ function hexA(hex: string, a: number) {
 }
 
 function apply(s: Settings) {
+  ignored = lines(s.highlights.ignoredUsers);
   P = s.overlays.find((o) => o.id === profileId) ?? null;
   if (!P) {
     list.replaceChildren(el("div", "missing", `No overlay profile called "${profileId}". Check the URL in Chat+ → Settings → Overlay.`));
@@ -87,6 +90,7 @@ function allowed(m: ChatMessage): boolean {
     if (!channels.has(m.channel) || !P.platforms[m.platform]) return false;
   }
   if (m.kind !== "chat" && !P.showEvents) return false;
+  if (ignored.includes(m.author.login.toLowerCase()) || ignored.includes(m.author.display.toLowerCase())) return false;
   if (P.hideBots && lines(P.bots).includes(m.author.login.toLowerCase())) return false;
   if (P.hideCommands && m.text.trimStart().startsWith("!")) return false;
   if (P.hideLinks && m.fragments.some((f) => f.type === "link")) return false;

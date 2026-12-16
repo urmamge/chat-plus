@@ -399,15 +399,16 @@ function renderChips(v: SplitView) {
     lab.append(cancel);
     v.chips.append(lab);
   }
-  if (!multi && !v.reply) {
-    const c = v.split.channels[0];
-    if (c && !signedIn(c.platform)) {
-      const note = el("span", "send-note");
-      const a = el("button", "linkish", `Sign in to ${PLATFORMS[c.platform].label}`);
-      a.onclick = () => openSettings("accounts");
-      note.append("Reading without an account. ", a, " to chat.");
-      v.chips.append(note);
-    }
+  // A reply goes to the replied-to platform, so that's the one that needs an account.
+  const needs = v.reply ? v.reply.platform : multi ? undefined : v.split.channels[0]?.platform;
+  if (needs && !signedIn(needs)) {
+    const note = el("span", "send-note");
+    const a = el("button", "linkish", `Sign in to ${PLATFORMS[needs].label}`);
+    a.onclick = () => openSettings("accounts");
+    note.append("Reading without an account. ", a, " to chat.");
+    v.chips.append(note);
+  }
+  if (!multi) {
     v.chips.hidden = !v.chips.childElementCount;
     return;
   }
@@ -614,7 +615,7 @@ function findUser(channel: string, name: string): ChatMessage | undefined {
 const COMMANDS: Record<string, string> = { ban: "ban", unban: "unban", timeout: "timeout", mod: "mod", unmod: "unmod", vip: "vip", unvip: "unvip" };
 
 function sendTargets(v: SplitView): string[] {
-  if (v.reply) return [v.reply.channel];
+  if (v.reply) return signedIn(v.reply.platform) ? [v.reply.channel] : [];
   const all = v.split.channels.filter((c) => signedIn(c.platform)).map(channelKey);
   return v.split.channels.length === 1 ? all : all.filter((k) => v.targets.has(k));
 }
@@ -654,16 +655,24 @@ async function send(v: SplitView) {
   v.histIdx = -1;
   v.input.value = "";
   setReply(v, null);
-  await Promise.all(
+  const sent = await Promise.all(
     targets.map((channel) =>
       invoke("send_message", {
         channel,
         text,
         replyTo: reply && reply.platform === "twitch" ? reply.id : null,
         replyAuthor: reply ? reply.author.display : null,
-      }).catch((e) => localNote(v, `${PLATFORMS[channel.split(":")[0] as Platform].label}: ${e}`)),
+      }).then(
+        () => true,
+        (e) => (localNote(v, `${PLATFORMS[channel.split(":")[0] as Platform].label}: ${e}`), false),
+      ),
     ),
   );
+  // Nothing went anywhere: give the text (and the reply) back rather than losing it.
+  if (!sent.some(Boolean) && !v.input.value) {
+    v.input.value = text;
+    setReply(v, reply);
+  }
 }
 
 // ---------------------------------------------------------------- menus, user card, pinning
@@ -921,12 +930,16 @@ function renderTitleBar() {
 }
 
 
+/** A tab name is being edited: re-rendering the tab bar would throw the text box away. */
+let renaming = false;
+
 function renderTabs() {
-  if (dock) return;
+  if (dock || renaming) return;
   tabBar.replaceChildren();
   const active = activeTab();
   for (const t of S.tabs) {
     const b = el("button", `tab${t.id === active?.id ? " active" : ""}`);
+    b.dataset.tab = t.id;
     const platforms = [...new Set(t.splits.flatMap((s) => s.channels.map((c) => c.platform)))];
     const icons = el("span", "tab-icons");
     for (const p of platforms) icons.append(platformIcon(p));
@@ -960,13 +973,40 @@ function renderTabs() {
   renderTitleBar();
 }
 
+/** The tab turns into a text box: Enter or clicking away saves, Esc cancels. (window.prompt
+ * shows its box in the Linux AppImage but never hands the name back.) */
 function renameTab(t: Tab) {
-  const name = window.prompt("Tab name", t.name);
-  if (name?.trim()) {
-    t.name = name.trim();
-    save();
+  // Looked up again because the first click of a double-click can redraw the tab bar.
+  const b = tabBar.querySelector(`[data-tab="${CSS.escape(t.id)}"]`);
+  if (!b) return;
+  const input = el("input", "tab tab-rename");
+  input.value = t.name;
+  input.setAttribute("aria-label", "Tab name");
+  let done = false;
+  const finish = (keep: boolean) => {
+    if (done) return;
+    done = true;
+    renaming = false;
+    const name = input.value.trim();
+    // Settings may have been reloaded since the box opened (a tab switch saves, and the saved
+    // copy comes back as new objects), so find the tab again rather than renaming a stale one.
+    const cur = S.tabs.find((x) => x.id === t.id);
+    if (keep && cur && name && name !== cur.name) {
+      cur.name = name;
+      save();
+    }
     renderTabs();
-  }
+  };
+  input.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") finish(true);
+    else if (e.key === "Escape") finish(false);
+  };
+  input.onblur = () => finish(true);
+  renaming = true;
+  b.replaceWith(input);
+  input.focus();
+  input.select();
 }
 
 function closeTab(t: Tab) {
@@ -1179,11 +1219,13 @@ export async function openSettings(page?: string) {
   }
   new WebviewWindow("settings", {
     url: `index.html#settings${page ? "/" + page : ""}`,
-    title: "Chat+ Settings",
+    title: STREAM ? "Stream Manager Settings" : "Chat+ Settings",
     width: 980,
     height: 780,
     minWidth: 640,
     minHeight: 480,
+    // Like user cards: with the pin on, Settings would otherwise open behind the chat.
+    alwaysOnTop: S.general.alwaysOnTop,
   });
 }
 
