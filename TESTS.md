@@ -112,7 +112,8 @@ All fake or public, never a real account.
   Serve a `latest.json` pointing at the newer build's installers over https from the host
   (`https://10.0.2.2:8443/` from inside the VM), with a throwaway certificate authority that
   the VM trusts (`sudo trust anchor ca.crt` on Linux, `certutil -addstore -f Root ca.crt` on
-  Windows). Start the app with `CHATPLUS_UPDATE_URL=https://10.0.2.2:8443/latest.json` so it
+  Windows). The Windows VM's clock starts at the snapshot's date, so either set it with
+  `Set-Date` after a reset or make the certificate valid from a few weeks back. Start the app with `CHATPLUS_UPDATE_URL=https://10.0.2.2:8443/latest.json` so it
   checks there and not GitHub. On Linux, start it with `systemd-run --user --collect -p
   KillMode=process -- env CHATPLUS_UPDATE_URL=… <AppImage>` over SSH: `vm gui`'s default unit
   kills everything in it when the old copy exits, including the one it just relaunched. The `signature` in each entry is the matching `.sig` file from
