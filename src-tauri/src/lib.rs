@@ -272,16 +272,18 @@ fn overlay_info(st: St) -> Value {
 }
 
 /// Brings up the Chat+ screen ("main") or, in Stream Manager, the Stream screen ("stream").
+/// Async on purpose: a plain command runs on the main thread, and a window built from there
+/// never paints on Windows (WebView2 needs that thread free while it starts up).
 #[tauri::command]
-fn show_window(st: St, kind: String) {
-    let app = st.app.clone();
-    let _ = st.app.run_on_main_thread(move || match kind.as_str() {
-        "main" => show_main(&app),
+async fn show_window(st: St<'_>, kind: String) -> Result<(), String> {
+    match kind.as_str() {
+        "main" => show_main(&st.app),
         #[cfg(feature = "stream")]
         // From the Chat+ screen's title bar.
-        "stream" => show_stream(&app, true),
+        "stream" => show_stream(&st.app, true),
         _ => {}
-    });
+    }
+    Ok(())
 }
 
 #[tauri::command]

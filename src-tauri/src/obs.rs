@@ -162,10 +162,7 @@ async fn call(st: &Arc<AppState>, label: &str, cmd: &str, a: &Value) -> Result<V
             open_link(arg(a, "url")?)?;
             Ok(Value::Null)
         }
-        "show_window" => {
-            show_window(s(), arg(a, "kind")?);
-            Ok(Value::Null)
-        }
+        "show_window" => val(show_window(s(), arg(a, "kind")?).await),
         #[cfg(feature = "stream")]
         "stream_info" => stream::stream_info(s()).await,
         #[cfg(feature = "stream")]
