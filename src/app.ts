@@ -13,6 +13,7 @@ import { STREAM } from "./edition";
 import { iconBtn, tbBrand, windowControls } from "./titlebar";
 import { ChattersPanel, chattersPanel, Person } from "./chatters";
 import { CardTarget, cardLabel } from "./usercard";
+import { updateBar, watchForUpdates } from "./update";
 
 type Accounts = { twitch: string | null; youtube: string | null };
 type Status = { state: string; live: boolean | null; viewers: number | null; detail: string | null };
@@ -1291,7 +1292,8 @@ export async function startApp(dockKey?: string) {
   if (dock) app.append(splitsEl);
   else if (obs) app.append(titleBar, tabBar, splitsEl, statusBar);
   else {
-    app.append(titleBar, tabBar, splitsEl, statusBar);
+    app.append(titleBar, updateBar, tabBar, splitsEl, statusBar);
+    watchForUpdates();
     const win = getCurrentWindow();
     maximized = await win.isMaximized();
     await win.onResized(async () => {

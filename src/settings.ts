@@ -6,6 +6,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
 import { el, platformIcon } from "./render";
 import { STREAM } from "./edition";
+import { APP_NAME, notesLink, updateButton, UpdateInfo } from "./update";
 import { ACTIVITY, ActivityKind, defaultOverlay, OverlayProfile, Platform, PLATFORMS, Settings, uid, withDefaults } from "./types";
 
 let S: Settings;
@@ -494,6 +495,32 @@ function slug(name: string) {
 
 const KOFI = "https://ko-fi.com/urmamge";
 
+function updatesSection() {
+  const out = el("div", "set-row");
+  const now = el("button", "", "Check now");
+  now.onclick = async () => {
+    now.disabled = true;
+    out.replaceChildren(el("span", "muted", "Checking…"));
+    try {
+      const u = await invoke<UpdateInfo | null>("check_update");
+      if (!u) out.replaceChildren(el("span", "muted", "You're on the latest version."));
+      else {
+        const err = el("span", "error-text");
+        out.replaceChildren(el("span", "", `${APP_NAME} ${u.version} is out.`), notesLink(u), updateButton(u, err), err);
+      }
+    } catch (e) {
+      out.replaceChildren(el("span", "error-text", `Couldn't check: ${e}`));
+    }
+    now.disabled = false;
+  };
+  return section(
+    "Updates",
+    check("Check for updates when it starts", () => S.general.checkUpdates, (v) => (S.general.checkUpdates = v)),
+    row(now),
+    out,
+  );
+}
+
 function aboutPage() {
   const kofi = el("button", "kofi", "Support on Ko-fi");
   kofi.onclick = () => invoke("open_link", { url: KOFI });
@@ -502,6 +529,7 @@ function aboutPage() {
     para(STREAM
       ? `Stream Manager ${__APP_VERSION__} · Chat+ (Twitch and YouTube chat in one window, with a built-in OBS overlay) plus a Stream screen for your title, category and viewer counts.`
       : `Chat+ ${__APP_VERSION__} · Twitch and YouTube chat in one window, with a built-in OBS overlay.`),
+    updatesSection(),
     section(
       "Support " + (STREAM ? "Stream Manager" : "Chat+"),
       para("It's free, and made in my spare time. If it's useful to you and you want to chip in, there's a Ko-fi."),
