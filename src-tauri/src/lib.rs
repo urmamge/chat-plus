@@ -8,6 +8,7 @@ mod secrets;
 #[cfg(feature = "stream")]
 mod stream;
 mod twitch;
+mod update;
 mod youtube;
 
 use model::{ChatEvent, ChatMessage};
@@ -489,6 +490,8 @@ macro_rules! handlers {
             chat_modes,
             chatters,
             twitch_needs_relogin,
+            update::check_update,
+            update::install_update,
             overlay_info,
             open_logs,
             open_link,
@@ -551,6 +554,7 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             if cfg!(feature = "stream") { Some(vec!["--chat"]) } else { None },
         ))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let config_dir = app.path().app_config_dir()?;
             #[cfg(feature = "stream")]

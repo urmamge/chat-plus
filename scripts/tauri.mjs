@@ -23,11 +23,16 @@ if (process.platform === "win32") {
   env.AR_x86_64_pc_windows_gnullvm ??= `${bin}/llvm-ar.exe`;
   env.WINDRES ??= `${bin}/x86_64-w64-mingw32-windres.exe`;
 }
+const confDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../src-tauri");
 let args = process.argv.slice(2);
 if (args.includes("--stream")) {
   args = args.filter((a) => a !== "--stream");
-  const conf = path.join(path.dirname(fileURLToPath(import.meta.url)), "../src-tauri/tauri.stream.conf.json");
-  args.push("--features", "stream", "--config", conf);
+  args.push("--features", "stream", "--config", path.join(confDir, "tauri.stream.conf.json"));
+}
+// The update files need signing with the release key, which only CI has. Without it, build
+// the installers on their own rather than failing at the end.
+if (args[0] === "build" && !process.env.TAURI_SIGNING_PRIVATE_KEY) {
+  args.push("--config", path.join(confDir, "tauri.unsigned.conf.json"));
 }
 const r = spawnSync("npx", ["tauri", ...args], { stdio: "inherit", env, shell: true });
 process.exit(r.status ?? 1);

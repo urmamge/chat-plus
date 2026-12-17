@@ -74,6 +74,12 @@ Ids don't change once they're added, so old test reports still line up.
 | | [sm-about-page](#sm-about-page) | Settings and About say Stream Manager, not Chat+ | ✓ | ✓ |
 | | [sm-start-menu-entries](#sm-start-menu-entries) | Installer adds "Stream Manager" and "Chat+ (Stream Manager)" entries | | ✓ |
 | | [sm-start-menu-beside-chatplus](#sm-start-menu-beside-chatplus) | With Chat+ installed too, removing Stream Manager leaves Chat+'s entry | | ✓ |
+| Updates | [update-bar](#update-bar) | A newer version shows a bar a few seconds after starting | ✓ | ✓ |
+| | [update-installs](#update-installs) | Update and restart installs it and comes back on the new version | ✓ | ✓ |
+| | [update-check-now](#update-check-now) | Settings → About → Check now, with and without a newer version | ✓ | ✓ |
+| | [update-turned-off](#update-turned-off) | With checking turned off, no bar | ✓ | ✓ |
+| | [update-bad-signature](#update-bad-signature) | An update that isn't signed with the release key is refused | ✓ | ✓ |
+| | [update-stream-manager](#update-stream-manager) | Stream Manager's Stream screen gets the bar and updates too | ✓ | ✓ |
 | Installing | [win-install-uninstall](#win-install-uninstall) | Installer, Start menu entry, uninstaller | | ✓ |
 | Linux only | [linux-appimage-runs](#linux-appimage-runs) | AppImage starts on a plain Plasma desktop | ✓ | |
 | | [linux-no-keyring](#linux-no-keyring) | No Secret Service running: says the login won't be kept | ✓ | |
@@ -101,6 +107,18 @@ All fake or public, never a real account.
 - **Builds:** the Linux AppImages and the Windows installers from the pull request's Test build
   run (Actions → Test build → the run → Artifacts). They're built the same way as a release, so
   they catch things a local build doesn't.
+- **Update server:** the update cases need a newer build to update to, so make two Test build
+  runs, one at the version being tested and one with the version bumped (e.g. 1.0.0 and 1.0.1).
+  Serve a `latest.json` pointing at the newer build's installers over https from the host
+  (`https://10.0.2.2:8443/` from inside the VM), with a throwaway certificate authority that
+  the VM trusts (`sudo trust anchor ca.crt` on Linux, `certutil -addstore -f Root ca.crt` on
+  Windows). The Windows VM's clock starts at the snapshot's date, so either set it with
+  `Set-Date` after a reset or make the certificate valid from a few weeks back. Start the app with `CHATPLUS_UPDATE_URL=https://10.0.2.2:8443/latest.json` so it
+  checks there and not GitHub. On Linux, start it with `systemd-run --user --collect -p
+  KillMode=process -- env CHATPLUS_UPDATE_URL=… <AppImage>` over SSH: `vm gui`'s default unit
+  kills everything in it when the old copy exits, including the one it just relaunched. The `signature` in each entry is the matching `.sig` file from
+  the Test build artifacts. Stream Manager needs its own `latest.json` pointing at its own
+  installers.
 
 Where the apps keep their files:
 
@@ -495,6 +513,50 @@ screen. After uninstalling, both are gone.
 **Expected:** while both are installed, "Chat+" opens Chat+ and "Chat+ (Stream Manager)" opens
 Stream Manager's Chat+ screen. After uninstalling Stream Manager, Chat+'s own "Chat+" entry is
 still there and works.
+
+## Updates
+
+All of these use the update server from [Test data](#test-data).
+
+### update-bar
+**Steps:** start the older build with the update server offering the newer one. Wait 10 s.
+
+**Expected:** a bar under the title bar saying "Chat+ 1.0.1 is out." with What's new, Update and
+restart, and ×. × hides it. What's new opens the release page in the browser.
+
+### update-installs
+**Steps:** from the bar, press Update and restart.
+
+**Expected:** the button counts up while it downloads, then the app closes and comes back by
+itself (on Windows the installer's progress window shows briefly). Settings → About now says
+1.0.1. Tabs and settings are all still there.
+
+### update-check-now
+**Steps:** Settings → About → Check now. Then do it again with the server's `latest.json`
+saying the version that's installed.
+
+**Expected:** first time, "Chat+ 1.0.1 is out." with the same buttons as the bar. Second time,
+"You're on the latest version."
+
+### update-turned-off
+**Steps:** untick "Check for updates when it starts" in Settings → About, restart with the
+server still offering the newer version.
+
+**Expected:** no bar, even after a minute. Check now still works.
+
+### update-bad-signature
+**Steps:** change one character of the `signature` in the server's `latest.json` and press
+Update and restart.
+
+**Expected:** "Couldn't update:" with a signature error under the bar, the button says Try
+again, and the app keeps running on the old version.
+
+### update-stream-manager
+**Steps:** the same as [update-bar](#update-bar) and [update-installs](#update-installs) with
+Stream Manager's older build.
+
+**Expected:** the bar shows on the Stream screen and says "Stream Manager 1.0.1 is out.", and
+updating brings Stream Manager back on the new version (not Chat+).
 
 ## Installing
 

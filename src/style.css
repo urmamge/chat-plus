@@ -38,6 +38,12 @@ a { color: var(--accent-text); }
 [hidden] { display: none !important; }
 
 #app { height: 100%; display: flex; flex-direction: column; }
+.update-bar { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 30px 6px 10px; background: var(--accent-soft); border-bottom: 1px solid var(--accent); flex: none; font-size: 12px; }
+.update-bar[hidden] { display: none; }
+/* Pinned to the corner so it never wraps onto a line of its own in a 340 px window. */
+.update-bar .update-close { position: absolute; top: 4px; right: 4px; background: none; border: none; color: var(--muted); font-size: 16px; padding: 0 4px; }
+.update-bar .error-text { flex-basis: 100%; }
+.update-bar .error-text:empty { display: none; }
 
 /* ---------- tabs ---------- */
 .tabs { display: flex; flex-wrap: wrap; align-items: stretch; gap: 2px; padding: 4px 4px 0; background: var(--panel); border-bottom: 1px solid var(--line); flex: none; }

@@ -7,6 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { el, platformIcon } from "./render";
 import { iconBtn, onMaximizedChange, tbBrand, windowControls } from "./titlebar";
+import { updateBar, watchForUpdates } from "./update";
 
 type Category = { id: string; name: string };
 type TwitchInfo = {
@@ -467,7 +468,7 @@ function render() {
   revert.onclick = () => (fillForm(), render(), result([]));
   foot.append(btn, revert, resultEl);
 
-  root.replaceChildren(titleBar(), body, foot);
+  root.replaceChildren(titleBar(), updateBar, body, foot);
   body.scrollTop = scroll;
 }
 
@@ -493,6 +494,7 @@ export async function startStream() {
   resultEl = el("div", "stream-result");
   presets = await invoke<Preset[]>("stream_presets").catch(() => []);
   render();
+  if (!obs) watchForUpdates();
   if (!obs) await onMaximizedChange((m) => ((maximized = m), root.firstElementChild?.replaceWith(titleBar())));
   document.addEventListener("keydown", (e) => {
     if (e.ctrlKey && e.key === ",") {
