@@ -183,10 +183,14 @@ jobs:
           JS
           cat out/latest.json
       - name: Release notes
+        id: notes
         run: |
+          echo "title=Chat+ ${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
           obs=$(cat out/obs-plugins/obs-version.txt)
           cat > notes.md <<NOTES
-          Both apps are in this release. **Chat+** is the chat client; **Stream Manager** is Chat+ plus a Stream screen for your title, category and viewer counts. Install one or the other.
+          ## Downloads
+
+          Both apps are in this release. **Chat+** is the chat client, and **Stream Manager** is Chat+ plus a Stream screen for your title, category and viewer counts. Install one or the other.
 
           | | Chat+ | Stream Manager |
           |---|---|---|
@@ -194,16 +198,16 @@ jobs:
           | Windows | \`-setup.exe\` | \`-setup.exe\` |
           | OBS plugin | \`chat-plus-obs.so\` | \`stream-manager-obs.so\` |
 
-          The OBS plugins are built on Arch Linux for OBS ${obs%%-*}. On other distros or OBS versions they may not load; build them yourself from \`obs-plugin/\` instead. See the README for installing them.
+          The OBS plugins are built on Arch Linux for OBS ${obs%%-*}. On other distros or OBS versions they might not load, so build them yourself from \`obs-plugin/\` instead (the README says how, and how to install them).
 
           YouTube sign-in uses your own Google app (README → Signing in). Reading chat never needs an account.
 
-          From 1.0.0 on, both apps update themselves: they say when there's a new version and install it when you click Update. (The .deb can't, so it links here instead.)
+          Both apps update themselves, apart from the .deb, which links here instead.
           NOTES
       - uses: softprops/action-gh-release@v2
         with:
           draft: true
-          name: ${{ github.ref_name }}
+          name: ${{ steps.notes.outputs.title }}
           body_path: notes.md
           files: |
             out/linux/*.AppImage
