@@ -66,6 +66,7 @@ Ids don't change once they're added, so old test reports still line up.
 | | [overlay-hides-ignored](#overlay-hides-ignored) | Ignored users stay off the overlay | ✓ | ✓ |
 | | [overlay-port-taken](#overlay-port-taken) | Port 8787 already in use is explained, not silent | ✓ | ✓ |
 | | [show-on-stream](#show-on-stream) | Right-click → Show on stream pins it, Unpin clears it | ✓ | ✓ |
+| | [overlay-other-sites](#overlay-other-sites) | Other websites can't connect to the overlay or the OBS dock | ✓ | ✓ |
 | Stream Manager | [sm-opens-stream-screen](#sm-opens-stream-screen) | Starts on the Stream screen, the chat button opens Chat+ | ✓ | ✓ |
 | | [sm-chat-flag](#sm-chat-flag) | `--chat` (the Chat+ menu entry) opens the Chat+ screen | ✓ | ✓ |
 | | [sm-not-signed-in](#sm-not-signed-in) | Stream screen without accounts says to sign in | ✓ | ✓ |
@@ -464,6 +465,15 @@ no URL. The rest of the app still works.
 
 **Expected:** the status bar says "On stream · Unpin", the overlay shows the message pinned, and
 Unpin clears both.
+
+### overlay-other-sites
+**Steps:** open the overlay URL in a browser (like [overlay-url](#overlay-url)). Then open any other
+website in the same browser and, in its devtools console, run
+`new WebSocket("ws://127.0.0.1:8787/ws")` and `new WebSocket("ws://127.0.0.1:8787/obs-ws")`. If the
+browser asks about local network access, allow it.
+
+**Expected:** the overlay page connects as normal (status bar "Overlay 1"). Both WebSockets from the
+other website fail with a 403 and the overlay count doesn't go up.
 
 ## Stream Manager
 
