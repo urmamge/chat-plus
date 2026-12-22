@@ -8,7 +8,8 @@
 use crate::AppState;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
-use axum::response::Response;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use serde::de::DeserializeOwned;
@@ -55,7 +56,11 @@ pub fn routes() -> Router<Arc<AppState>> {
         }))
 }
 
-async fn ws(State(st): State<Arc<AppState>>, up: WebSocketUpgrade) -> Response {
+async fn ws(State(st): State<Arc<AppState>>, headers: HeaderMap, up: WebSocketUpgrade) -> Response {
+    // The dock can send messages, moderate and change settings, so only Chat+'s own page may connect.
+    if !crate::overlay::from_own_page(&st, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     up.on_upgrade(move |sock| client(st, sock))
 }
 

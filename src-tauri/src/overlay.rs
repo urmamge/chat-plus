@@ -4,7 +4,7 @@
 use crate::AppState;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
@@ -38,7 +38,28 @@ async fn asset(Path(p): Path<String>) -> Response {
     file(&format!("assets/{p}"))
 }
 
-async fn ws(State(st): State<Arc<AppState>>, up: WebSocketUpgrade) -> Response {
+/// Whether a WebSocket request comes from one of Chat+'s own pages (the overlay, its preview in
+/// Settings or the OBS dock), which are all served from this port. Any website can open a WebSocket
+/// to 127.0.0.1, but browsers always send the page's Origin, so a site from anywhere else is turned
+/// away. A request with no Origin isn't from a web page.
+pub(crate) fn own_page(origin: Option<&HeaderValue>, port: u16) -> bool {
+    match origin.map(|o| o.to_str()) {
+        None => true,
+        Some(Ok(o)) => o == format!("http://127.0.0.1:{port}") || o == format!("http://localhost:{port}"),
+        Some(Err(_)) => false,
+    }
+}
+
+/// `own_page` for a request to the running server.
+pub(crate) fn from_own_page(st: &AppState, headers: &HeaderMap) -> bool {
+    let port = *st.overlay_port.lock();
+    port.is_some_and(|p| own_page(headers.get(header::ORIGIN), p))
+}
+
+async fn ws(State(st): State<Arc<AppState>>, headers: HeaderMap, up: WebSocketUpgrade) -> Response {
+    if !from_own_page(&st, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     up.on_upgrade(move |sock| client(st, sock))
 }
 
@@ -89,5 +110,32 @@ pub async fn serve(st: Arc<AppState>) {
             let hint = if e.kind() == std::io::ErrorKind::AddrInUse { " (is Chat+ or Stream Manager already running?)" } else { "" };
             *st.overlay_error.lock() = Some(format!("Overlay server couldn't use port {port}: {e}{hint}"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn allowed(origin: Option<&str>) -> bool {
+        let value = origin.map(|o| HeaderValue::from_str(o).unwrap());
+        own_page(value.as_ref(), 8787)
+    }
+
+    #[test]
+    fn own_pages_connect() {
+        assert!(allowed(Some("http://127.0.0.1:8787")));
+        assert!(allowed(Some("http://localhost:8787")));
+        assert!(allowed(None));
+    }
+
+    #[test]
+    fn other_pages_dont() {
+        assert!(!allowed(Some("https://example.com")));
+        assert!(!allowed(Some("http://127.0.0.1:8788")));
+        assert!(!allowed(Some("http://127.0.0.1:8787.example.com")));
+        assert!(!allowed(Some("https://127.0.0.1:8787")));
+        assert!(!allowed(Some("null")));
+        assert!(!allowed(Some("tauri://localhost")));
     }
 }
