@@ -67,6 +67,8 @@ Ids don't change once they're added, so old test reports still line up.
 | | [overlay-port-taken](#overlay-port-taken) | Port 8787 already in use is explained, not silent | ✓ | ✓ |
 | | [show-on-stream](#show-on-stream) | Right-click → Show on stream pins it, Unpin clears it | ✓ | ✓ |
 | | [overlay-other-sites](#overlay-other-sites) | Other websites can't connect to the overlay or the OBS dock | ✓ | ✓ |
+| | [overlay-no-google-app](#overlay-no-google-app) | The overlay isn't sent the Google app's secret | ✓ | ✓ |
+| | [dock-other-sites](#dock-other-sites) | A website can't open docked chats | ✓ | ✓ |
 | | [obs-page-in-browser](#obs-page-in-browser) | The OBS dock's page works in a normal browser | ✓ | ✓ |
 | Stream Manager | [sm-opens-stream-screen](#sm-opens-stream-screen) | Starts on the Stream screen, the chat button opens Chat+ | ✓ | ✓ |
 | | [sm-chat-flag](#sm-chat-flag) | `--chat` (the Chat+ menu entry) opens the Chat+ screen | ✓ | ✓ |
@@ -122,7 +124,8 @@ All fake or public, never a real account.
   KillMode=process -- env CHATPLUS_UPDATE_URL=… <AppImage>` over SSH: `vm gui`'s default unit
   kills everything in it when the old copy exits, including the one it just relaunched. The `signature` in each entry is the matching `.sig` file from
   the Test build artifacts. Stream Manager needs its own `latest.json` pointing at its own
-  installers.
+  installers. Test builds have their own signing key (`src-tauri/test-update.key`), so they only
+  update to other Test builds.
 
 Where the apps keep their files:
 
@@ -479,11 +482,29 @@ Without a browser, curl can send the same request with any Origin, e.g.
 `curl -si --max-time 2 -H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" -H "Origin: https://example.com" http://127.0.0.1:8787/ws`
 (`curl.exe` on Windows). Do it for `/obs-ws` too, and with a few different Origins.
 
+Then add an iframe of `http://127.0.0.1:8787/obs` to the other website's page.
+
 **Expected:** the overlay page connects as normal (status bar "Overlay 1"). Both WebSockets from the
 other website fail with a 403 and the overlay count doesn't go up. With curl, any other Origin
 (`https://example.com`, `null`, a different port) gets `403 Forbidden`. Chat+'s own
 (`http://127.0.0.1:8787` or `http://localhost:8787`) and no Origin at all get
-`101 Switching Protocols`.
+`101 Switching Protocols`. The iframe stays empty, but the overlay's preview in Settings still works.
+
+### overlay-no-google-app
+**Steps:** put a made-up Client ID and Client secret in Settings → Accounts, then open the overlay
+URL in a browser and look at the `/ws` connection's messages in its devtools (Network). Change any
+setting while it's open.
+
+**Expected:** neither settings message has `accounts` or the made-up secret in it, and the overlay
+still follows the change.
+
+### dock-other-sites
+**Steps:** with Chat+ open, get the port from the `dock-port` file in its local data folder and run
+`curl --max-time 3 -d '{"op":"open","id":"1","channel":"twitch:twitch","rect":[0,0,400,600]}' http://127.0.0.1:<port>/`,
+which is what a website could send. Then dock a chat from the media player.
+
+**Expected:** curl says the server closed the connection and no chat opens. The media player's chat
+docks as normal.
 
 ### obs-page-in-browser
 **Steps:** with a live tab in Chat+, go to `http://127.0.0.1:8787/obs` in a browser, then
