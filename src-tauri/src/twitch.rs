@@ -143,7 +143,7 @@ fn build_fragments(st: &AppState, room: Option<&str>, text: &str, emotes_tag: Op
     let mut out = Vec::new();
     let mut cur = 0;
     for (a, b, id) in ranges {
-        if a < cur || b >= chars.len() {
+        if a < cur || b < a || b >= chars.len() {
             continue;
         }
         let before: String = chars[cur..a].iter().collect();
