@@ -67,12 +67,14 @@ Ids don't change once they're added, so old test reports still line up.
 | | [overlay-port-taken](#overlay-port-taken) | Port 8787 already in use is explained, not silent | ✓ | ✓ |
 | | [show-on-stream](#show-on-stream) | Right-click → Show on stream pins it, Unpin clears it | ✓ | ✓ |
 | | [overlay-other-sites](#overlay-other-sites) | Other websites can't connect to the overlay or the OBS dock | ✓ | ✓ |
+| | [obs-page-in-browser](#obs-page-in-browser) | The OBS dock's page works in a normal browser | ✓ | ✓ |
 | Stream Manager | [sm-opens-stream-screen](#sm-opens-stream-screen) | Starts on the Stream screen, the chat button opens Chat+ | ✓ | ✓ |
 | | [sm-chat-flag](#sm-chat-flag) | `--chat` (the Chat+ menu entry) opens the Chat+ screen | ✓ | ✓ |
 | | [sm-not-signed-in](#sm-not-signed-in) | Stream screen without accounts says to sign in | ✓ | ✓ |
 | | [sm-imports-chatplus](#sm-imports-chatplus) | First start copies Chat+'s settings | ✓ | ✓ |
 | | [sm-window-remembered](#sm-window-remembered) | Stream screen reopens at the same size and place | ✓ | ✓ |
 | | [sm-about-page](#sm-about-page) | Settings and About say Stream Manager, not Chat+ | ✓ | ✓ |
+| | [sm-obs-stream-page](#sm-obs-stream-page) | `/obs#stream` in a browser shows the Stream screen | ✓ | ✓ |
 | | [sm-start-menu-entries](#sm-start-menu-entries) | Installer adds "Stream Manager" and "Chat+ (Stream Manager)" entries | | ✓ |
 | | [sm-start-menu-beside-chatplus](#sm-start-menu-beside-chatplus) | With Chat+ installed too, removing Stream Manager leaves Chat+'s entry | | ✓ |
 | Updates | [update-bar](#update-bar) | A newer version shows a bar a few seconds after starting | ✓ | ✓ |
@@ -93,6 +95,7 @@ Ids don't change once they're added, so old test reports still line up.
 | | [obs-dock-width-remembered](#obs-dock-width-remembered) | Dock width survives an OBS restart | ✓ | |
 | | [obs-dock-no-room](#obs-dock-no-room) | No room to widen: squeezes, never ends up smaller | ✓ | |
 | | [obs-dock-narrow-dialog](#obs-dock-narrow-dialog) | The new tab dialog is usable in a narrow dock | ✓ | |
+| OBS dock (Windows) | [obs-custom-dock-windows](#obs-custom-dock-windows) | A Custom Browser Dock on `/obs` shows chat | | ✓ |
 
 ## Test data
 
@@ -472,8 +475,22 @@ website in the same browser and, in its devtools console, run
 `new WebSocket("ws://127.0.0.1:8787/ws")` and `new WebSocket("ws://127.0.0.1:8787/obs-ws")`. If the
 browser asks about local network access, allow it.
 
+Without a browser, curl can send the same request with any Origin, e.g.
+`curl -si --max-time 2 -H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" -H "Origin: https://example.com" http://127.0.0.1:8787/ws`
+(`curl.exe` on Windows). Do it for `/obs-ws` too, and with a few different Origins.
+
 **Expected:** the overlay page connects as normal (status bar "Overlay 1"). Both WebSockets from the
-other website fail with a 403 and the overlay count doesn't go up.
+other website fail with a 403 and the overlay count doesn't go up. With curl, any other Origin
+(`https://example.com`, `null`, a different port) gets `403 Forbidden`. Chat+'s own
+(`http://127.0.0.1:8787` or `http://localhost:8787`) and no Origin at all get
+`101 Switching Protocols`.
+
+### obs-page-in-browser
+**Steps:** with a live tab in Chat+, go to `http://127.0.0.1:8787/obs` in a browser, then
+`http://localhost:8787/obs`.
+
+**Expected:** both show Chat+ itself, with the same tabs and buttons as the window, and chat
+coming in live. It's the page the OBS dock loads, so this checks it without OBS.
 
 ## Stream Manager
 
@@ -510,6 +527,12 @@ second start doesn't copy over it again.
 
 **Expected:** "About Stream Manager" heading, "Stream Manager 0.x.x" and "Support Stream
 Manager". The window's title is "Stream Manager Settings".
+
+### sm-obs-stream-page
+**Steps:** open `http://127.0.0.1:8787/obs#stream` in a browser.
+
+**Expected:** the Stream screen, the same as in Stream Manager's window. With no accounts it shows
+the sign-in prompts from [sm-not-signed-in](#sm-not-signed-in).
 
 ### sm-start-menu-entries
 **Steps:** install Stream Manager on Windows, search the Start menu.
@@ -650,3 +673,16 @@ before.
 
 **Expected:** the channel box gets its own line, and the platform picker, Add and the buttons
 underneath can all be read and clicked.
+
+## OBS dock (Windows)
+
+The plugin is Linux only. On Windows, OBS's Custom Browser Docks can load the same page instead.
+OBS might not even start in the Windows VM (no graphics card), so this one's run on the real PC.
+
+### obs-custom-dock-windows
+**Steps:** start Chat+. In OBS, Docks → Custom Browser Docks, add one with the URL
+`http://127.0.0.1:8787/obs` and press Apply. For Stream Manager, add another with `/obs#stream`.
+
+**Expected:** the dock shows Chat+ with the same tabs as the window and chat coming in live.
+Clicking a name opens the card window, like in [obs-dock-usercard](#obs-dock-usercard). The
+`/obs#stream` dock shows the Stream screen.
