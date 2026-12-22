@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use rust_embed::RustEmbed;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::Emitter;
@@ -68,11 +68,21 @@ fn clients_changed(st: &AppState, delta: isize) {
     let _ = st.app.emit("overlay-clients", n);
 }
 
+/// The settings as the overlay gets them: without the Google app's client secret, which it has no
+/// use for.
+pub fn settings_event(settings: &Value) -> Value {
+    let mut s = settings.clone();
+    if let Some(s) = s.as_object_mut() {
+        s.remove("accounts");
+    }
+    json!({ "type": "settings", "settings": s })
+}
+
 async fn client(st: Arc<AppState>, mut sock: WebSocket) {
     clients_changed(&st, 1);
     let mut chat = st.tx.subscribe();
     let mut extra = st.overlay_tx.subscribe();
-    let hello = json!({ "type": "settings", "settings": *st.settings.read() });
+    let hello = settings_event(&st.settings.read());
     let mut ok = sock.send(Message::text(hello.to_string())).await.is_ok();
     while ok {
         tokio::select! {
@@ -120,6 +130,12 @@ mod tests {
     fn allowed(origin: Option<&str>) -> bool {
         let value = origin.map(|o| HeaderValue::from_str(o).unwrap());
         own_page(value.as_ref(), 8787)
+    }
+
+    #[test]
+    fn overlay_gets_no_accounts() {
+        let sent = settings_event(&json!({ "accounts": { "youtubeClientSecret": "abc" }, "overlays": [], "overlayPort": 8787 }));
+        assert_eq!(sent, json!({ "type": "settings", "settings": { "overlays": [], "overlayPort": 8787 } }));
     }
 
     #[test]

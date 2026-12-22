@@ -7,6 +7,9 @@
 //!   at that place (physical screen pixels). Sent again whenever the place changes.
 //! - `{"op":"close","id":"1"}`
 //!
+//! Anything else closes the connection. A website can connect to this port too, but its requests
+//! always start with a line of HTTP.
+//!
 //! Chat+ greets each connection with `{"op":"welcome"}` and sends `{"op":"closed","id":"1"}`
 //! when someone closes a docked chat from inside it.
 //! Every chat of a connection closes when the connection does. One Chat+ serves all of them:
@@ -94,9 +97,8 @@ async fn client(st: Arc<AppState>, sock: tokio::net::TcpStream) {
     let mut lines = BufReader::new(rd).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         trace(format!("conn {id} <- {line}"));
-        if let Ok(v) = serde_json::from_str::<Value>(&line) {
-            handle(&st, id, &v);
-        }
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { break };
+        handle(&st, id, &v);
     }
     trace(format!("conn {id} closed"));
     writer.abort();

@@ -8,7 +8,7 @@
 use crate::AppState;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
@@ -47,7 +47,8 @@ pub fn init(app: &tauri::AppHandle) {
 
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/obs", get(|| async { crate::overlay::file("obs.html") }))
+        // no frames, or a website could put this in one of its own and get clicks on the mod buttons
+        .route("/obs", get(|| async { ([(header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'")], crate::overlay::file("obs.html")) }))
         .route("/icon.svg", get(|| async { crate::overlay::file("icon.svg") }))
         .route("/obs-ws", get(ws))
         .route("/obs-layout", get(|| async {

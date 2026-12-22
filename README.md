@@ -22,6 +22,8 @@ Get the latest version from the [Releases](https://github.com/urmamge/chat-plus/
 
 From 1.0.0 on, both apps update themselves. A bar at the top says when there's a new version, and Update installs it and restarts. The AppImage and the Windows installer can do this, but the `.deb` can't replace itself, so it gets a Download button that goes to the release instead. It can be turned off in Settings → About.
 
+Windows may show a SmartScreen warning when you run the installer, as it doesn't have a paid code signing certificate: More info → Run anyway.
+
 The OBS plugins are built on Arch Linux for OBS 33; on other distros or OBS versions they may not load, so build them yourself (see [OBS plugin](#obs-plugin-dock)). To install one, put it in `~/.config/obs-studio/plugins/chat-plus-obs/bin/64bit/` (or `stream-manager-obs/…`) and restart OBS. They need Qt WebEngine (`qt6-webengine` on Arch), which OBS doesn't install by itself, so if the dock doesn't show up in the Docks menu, install that first. The plugin starts the app from `~/.local/bin/chat-plus` (or `stream-manager`), or from `PATH`, which is where the `.deb` puts it; if you use the AppImage, save it as `~/.local/bin/chat-plus` (or `stream-manager`) and make it executable.
 
 ## Credits

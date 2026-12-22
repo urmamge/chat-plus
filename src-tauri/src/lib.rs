@@ -74,7 +74,7 @@ fn save_settings(st: St, settings: Value) -> Result<(), String> {
     std::fs::write(&tmp, serde_json::to_vec_pretty(&settings).map_err(err)?).map_err(err)?;
     std::fs::rename(&tmp, st.settings_path()).map_err(err)?;
     *st.settings.write() = settings.clone();
-    let _ = st.overlay_tx.send(json!({ "type": "settings", "settings": settings }));
+    let _ = st.overlay_tx.send(overlay::settings_event(&settings));
     let _ = st.app.emit("settings-changed", settings);
     Ok(())
 }
