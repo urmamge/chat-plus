@@ -24,10 +24,12 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QFile>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QMainWindow>
+#include <QPointer>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QTimer>
@@ -43,6 +45,7 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <xcb/xcb.h>
 
 OBS_DECLARE_MODULE()
 
@@ -155,6 +158,74 @@ static void stop_chatplus()
 	QProcess::execute("pkill", {"-x", APP_BIN});
 }
 
+/// On X11 a browser dock makes OBS use about half a CPU thread the whole time it's open.
+/// obs-browser keeps checking for XdndProxy on the window so it can delete it (see
+/// unsetToplevelXdndProxy in its browser-panel.cpp), but CEF doesn't always set it, so the check
+/// never ends. Setting it ourselves ends it, once per dock. Leaving it set breaks dragging
+/// sources and scenes, so it's only there for 100 ms at a time, and we delete any CEF adds later.
+class XdndProxyFix : public QObject {
+public:
+	XdndProxyFix()
+	{
+		timer.setInterval(1000);
+		connect(&timer, &QTimer::timeout, this, [this] { tick(); });
+	}
+
+	~XdndProxyFix() { clear(); }
+
+	/// Call when a panel is first shown, that's when obs-browser starts checking.
+	void panelShown(QWidget *panel)
+	{
+		auto *x11 = qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
+		if (!x11)
+			return;
+		conn = x11->connection();
+		if (!atom) {
+			auto *reply = xcb_intern_atom_reply(conn, xcb_intern_atom(conn, 0, 9, "XdndProxy"), nullptr);
+			if (!reply)
+				return;
+			atom = reply->atom;
+			free(reply);
+		}
+		panels.push_back(panel);
+		triesLeft = 30;
+		timer.start();
+	}
+
+private:
+	void tick()
+	{
+		clear();
+		if (triesLeft <= 0)
+			return;
+		triesLeft--;
+		xcb_window_t none = XCB_WINDOW_NONE;
+		for (auto &p : panels)
+			if (p)
+				xcb_change_property(conn, XCB_PROP_MODE_REPLACE, (xcb_window_t)p->window()->winId(),
+						    atom, XCB_ATOM_WINDOW, 32, 1, &none);
+		xcb_flush(conn);
+		QTimer::singleShot(100, this, [this] { clear(); });
+	}
+
+	void clear()
+	{
+		for (auto &p : panels)
+			if (p)
+				xcb_delete_property(conn, (xcb_window_t)p->window()->winId(), atom);
+		if (conn)
+			xcb_flush(conn);
+	}
+
+	QTimer timer;
+	xcb_connection_t *conn = nullptr;
+	xcb_atom_t atom = XCB_ATOM_NONE;
+	std::vector<QPointer<QWidget>> panels;
+	int triesLeft = 0;
+};
+
+static XdndProxyFix *xdndFix;
+
 /// A dock: "Starting Chat+…" until Chat+'s server answers, then the browser panel showing
 /// `page` (a path on that server, e.g. "/obs" or "/obs#stream").
 class ChatPlusDock : public QWidget {
@@ -176,6 +247,7 @@ public:
 	{
 		timer.stop();
 		layoutTimer.stop();
+		shownTimer.stop();
 		if (browser)
 			browser->closeBrowser();
 		if (web)
@@ -211,6 +283,14 @@ private:
 			browser = cef->create_widget(this, url);
 			browser->allowAllPopups(false);
 			layout->addWidget(browser);
+			shownTimer.setInterval(500);
+			connect(&shownTimer, &QTimer::timeout, this, [this] {
+				if (!browser->isVisible())
+					return;
+				shownTimer.stop();
+				xdndFix->panelShown(browser);
+			});
+			shownTimer.start();
 			return;
 		}
 		// Wayland: OBS's browser panels are off, use Qt WebEngine.
@@ -309,7 +389,7 @@ private:
 		}
 	}
 
-	QTimer layoutTimer;
+	QTimer layoutTimer, shownTimer;
 	qint64 lastSeq = 0, settleAt = 0, reapplyAt = 0;
 	int settled = -1, splits = 1, extra = 0, perChat = 340;
 
@@ -329,6 +409,8 @@ static void on_event(enum obs_frontend_event ev, void *)
 	if (ev == OBS_FRONTEND_EVENT_EXIT) {
 		for (auto *d : docks)
 			d->shutdown();
+		delete xdndFix;
+		xdndFix = nullptr;
 		stop_chatplus();
 	}
 }
@@ -363,6 +445,7 @@ void obs_module_post_load(void)
 {
 	// After obs-browser has loaded. OBS owns the widget once it's a dock.
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	xdndFix = new XdndProxyFix;
 #ifdef STREAM_EDITION
 	// Own dock ids, so they don't collide with the Chat+ plugin's if both are installed.
 	add_dock(main, "stream-manager-chat", "Chat+", "/obs");
