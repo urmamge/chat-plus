@@ -9,8 +9,8 @@ NAME = chat-plus-obs
 EXTRA =
 endif
 CXXFLAGS ?= -O2
-CXXFLAGS += -std=c++17 -fPIC -Wall -Ivendor $(EXTRA) $(filter-out -std=% -Werror%,$(shell pkg-config --cflags libobs Qt6Widgets Qt6WebEngineWidgets)) -I/usr/include/obs
-LIBS = $(shell pkg-config --libs libobs Qt6Widgets Qt6WebEngineWidgets) -lobs-frontend-api
+CXXFLAGS += -std=c++17 -fPIC -Wall -Ivendor $(EXTRA) $(filter-out -std=% -Werror%,$(shell pkg-config --cflags libobs Qt6Widgets Qt6WebEngineWidgets xcb)) -I/usr/include/obs
+LIBS = $(shell pkg-config --libs libobs Qt6Widgets Qt6WebEngineWidgets xcb) -lobs-frontend-api
 DEST = $(HOME)/.config/obs-studio/plugins/$(NAME)
 
 build/$(NAME).so: src/plugin.cpp vendor/browser-panel.hpp
